@@ -2,9 +2,10 @@
 """Builds Tools/ReplayTool with every compiler found and checks that all of them simulate identically.
 
 Each compiler is built at several optimization levels (MSVC, clang-cl, clang++ and g++ where installed; the
-sanitizer build on Linux and macOS). Every build records the same seeded games and prints their checksums;
-the outputs must be byte for byte identical to each other and to Tools/ReplayTool/golden.txt. Each build also
-replays a game saved by the first build, so a replay written by one compiler is verified by all the others.
+sanitizer build on Linux and macOS). Every build records the same seeded games, plays lockstep games between
+simulated clients and prints their checksums; the outputs must be byte for byte identical to each other and to
+Tools/ReplayTool/golden.txt. Each build also replays a game saved by the first build, so a replay written by one
+compiler is verified by all the others.
 
   python Scripts/CompareReplayChecksums.py                 compare, exit 1 on any difference
   python Scripts/CompareReplayChecksums.py --update-golden rewrite golden.txt (only when the rules changed on purpose)
@@ -28,6 +29,9 @@ INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public"]
 
 # seed, ticks, checksum interval, players
 SCENARIOS = [("1", "20000", "1000", "4"), ("90210", "50000", "2500", "8"), ("18446744073709551615", "7777", "7", "1")]
+
+# seed, ticks, checksum interval, players, input delay: games between clients over a simulated network
+LOCKSTEP_SCENARIOS = [("3", "20000", "1000", "4", "3"), ("77", "30000", "500", "8", "0"), ("18446744073709551615", "5000", "10", "2", "9")]
 
 
 class Config:
@@ -106,6 +110,12 @@ def record_all(exe, save_to=None):
         command = [str(exe), "record", *scenario]
         if save_to and index == 0:
             command.append(str(save_to))
+        result = run(command)
+        if result.returncode != 0:
+            raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
+        output += result.stdout.replace("\r\n", "\n")
+    for scenario in LOCKSTEP_SCENARIOS:
+        command = [str(exe), "lockstep", *scenario]
         result = run(command)
         if result.returncode != 0:
             raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
