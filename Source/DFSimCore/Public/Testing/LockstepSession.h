@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Lockstep/DesyncDetector.h"
 #include "Lockstep/LockstepQueue.h"
 #include "Random/Pcg32.h"
 #include "Replay/Command.h"
@@ -13,20 +14,37 @@
 
 namespace DFSim
 {
+	// Breaks one client's simulation on purpose, the way a nondeterminism bug would: while running Tick, that client
+	// simulates one command the others never received. Client < 0 means no fault.
+	struct FLockstepFault
+	{
+		int32 Client = -1;
+		uint32 Tick = 0;
+	};
+
 	struct FLockstepSessionResult
 	{
-		// Every client ran all the ticks, every packet was accepted exactly once and nobody ended up with another state
+		// Every client ran all the ticks, every packet was accepted exactly once, nobody ended up with another state
+		// and no client found a desync
 		bool bAgreed = false;
+
+		// How many clients' desync detectors reported a desync, and whether they all reported the same one
+		int32 ClientsDetecting = 0;
+		bool bReportsMatch = false;
 
 		// What client 0 recorded
 		FReplay Replay;
+
+		// Client 0's desync report; meaningful when ClientsDetecting is not zero
+		FDesyncReport Desync;
 	};
 
-	// Plays a whole game between PlayerCount clients, each with its own queue, toy simulation and recorder, over a
-	// simulated network: every packet reaches every client (the sender included) after a random delay of one to
-	// MaxLatency steps, so packets overtake each other. Inputs, delays and the order of delivery all derive from Seed,
-	// so the result is the same on every platform and compiler.
-	[[nodiscard]] inline FLockstepSessionResult RunLockstepSession(uint64 Seed, uint32 TickCount, uint32 ChecksumInterval, uint16 PlayerCount, uint32 InputDelay)
+	// Plays a whole game between PlayerCount clients, each with its own queue, toy simulation, recorder and desync
+	// detector, over a simulated network: every packet, input or checksum, reaches every client (the sender included)
+	// after a random delay of one to MaxLatency steps, so packets overtake each other. Inputs, delays and the order of
+	// delivery all derive from Seed, so the result is the same on every platform and compiler.
+	[[nodiscard]] inline FLockstepSessionResult RunLockstepSession(
+		uint64 Seed, uint32 TickCount, uint32 ChecksumInterval, uint16 PlayerCount, uint32 InputDelay, FLockstepFault Fault = FLockstepFault())
 	{
 		constexpr uint32 MaxLatency = 5;
 		constexpr uint32 MaxCommands = 3;
@@ -35,16 +53,23 @@ namespace DFSim
 		{
 			uint16 To = 0;
 			uint16 From = 0;
+			// For a checksum packet, the number of ticks the hash is of
 			uint32 Tick = 0;
 			int32 Count = 0;
 			FCommand Commands[MaxCommands];
+			bool bChecksum = false;
+			uint64 Hash = 0;
 		};
 
 		struct FClient
 		{
-			FClient(uint16 Players, uint32 Delay, uint64 InSeed, uint32 Interval) : Queue(Players, Delay), Recorder(FToySim::Version, InSeed, Interval), NextIssue(Delay) { Sim.Init(InSeed); }
+			FClient(uint16 Players, uint32 Delay, uint64 InSeed, uint32 Interval) : Queue(Players, Delay), Detector(Players, Interval), Recorder(FToySim::Version, InSeed, Interval), NextIssue(Delay)
+			{
+				Sim.Init(InSeed);
+			}
 
 			FLockstepQueue Queue;
+			FDesyncDetector Detector;
 			FToySim Sim;
 			FReplayRecorder Recorder;
 			// The next tick this client still has to send its own input for
@@ -68,18 +93,40 @@ namespace DFSim
 		FPcg32 Network(Seed, 2);
 		bool bPacketsOk = true;
 
-		// Generous: a client advances at least one tick every InputDelay + MaxLatency steps or the session has stalled
-		const uint64 MaxSteps = static_cast<uint64>(TickCount + 1) * (InputDelay + MaxLatency + 2);
-		int32 Finished = 0;
-		for (uint64 Step = 0; Finished < Clients.Num() && Step < MaxSteps; ++Step)
-		{
+		auto Deliver = [&](uint64 Step) {
 			TArray<FPacket>& Arriving = Mailboxes[Step % (MaxLatency + 1)];
 			for (int32 Index = 0; Index < Arriving.Num(); ++Index)
 			{
 				const FPacket& Packet = Arriving[Index];
-				bPacketsOk &= Clients[Packet.To].Queue.Submit(Packet.From, Packet.Tick, Packet.Commands, Packet.Count) == ESubmitResult::Accepted;
+				FClient& Receiver = Clients[Packet.To];
+				if (Packet.bChecksum)
+				{
+					// Once a desync is found the detector judges nothing more, and may refuse what comes after
+					bPacketsOk &= Receiver.Detector.Submit(Packet.From, Packet.Tick, Packet.Hash) == EChecksumResult::Accepted || Receiver.Detector.HasDesync();
+				}
+				else
+				{
+					bPacketsOk &= Receiver.Queue.Submit(Packet.From, Packet.Tick, Packet.Commands, Packet.Count) == ESubmitResult::Accepted;
+				}
 			}
 			Arriving.Reset();
+		};
+
+		auto Send = [&](uint64 Step, FPacket Packet) {
+			for (uint16 To = 0; To < PlayerCount; ++To)
+			{
+				Packet.To = To;
+				Mailboxes[(Step + 1 + Network.NextBounded(MaxLatency)) % (MaxLatency + 1)].Add(Packet);
+			}
+		};
+
+		// Generous: a client advances at least one tick every InputDelay + MaxLatency steps or the session has stalled
+		const uint64 MaxSteps = static_cast<uint64>(TickCount + 1) * (InputDelay + MaxLatency + 2);
+		int32 Finished = 0;
+		uint64 Step = 0;
+		for (; Finished < Clients.Num() && Step < MaxSteps; ++Step)
+		{
+			Deliver(Step);
 
 			Finished = 0;
 			for (int32 ClientIndex = 0; ClientIndex < Clients.Num(); ++ClientIndex)
@@ -105,11 +152,7 @@ namespace DFSim
 								Packet.Commands[Command].Args[Arg] = static_cast<int32>(Input.Next());
 							}
 						}
-						for (uint16 To = 0; To < PlayerCount; ++To)
-						{
-							Packet.To = To;
-							Mailboxes[(Step + 1 + Network.NextBounded(MaxLatency)) % (MaxLatency + 1)].Add(Packet);
-						}
+						Send(Step, Packet);
 						++Client.NextIssue;
 					}
 
@@ -117,20 +160,67 @@ namespace DFSim
 					{
 						break;
 					}
-					Client.Sim.Step(TickCommands.GetData(), TickCommands.Num());
+
+					// What the recorder keeps is what the clients agreed on; the fault only affects this client's simulation
+					TArray<FCommand> Simulated = TickCommands;
+					if (ClientIndex == Fault.Client && Client.Sim.Tick == Fault.Tick)
+					{
+						FCommand Extra;
+						Extra.Tick = Fault.Tick;
+						Extra.Type = 0;
+						Extra.Args[1] = 1;
+						Simulated.Add(Extra);
+					}
+					Client.Sim.Step(Simulated.GetData(), Simulated.Num());
 					Client.Recorder.RecordTick(TickCommands.GetData(), TickCommands.Num());
 					if (Client.Recorder.ChecksumDue())
 					{
-						Client.Recorder.RecordChecksum(Client.Sim.Hash());
+						const uint64 Hash = Client.Sim.Hash();
+						Client.Recorder.RecordChecksum(Hash);
+
+						FPacket Message;
+						Message.From = static_cast<uint16>(ClientIndex);
+						Message.Tick = Client.Recorder.GetReplay().TickCount;
+						Message.bChecksum = true;
+						Message.Hash = Hash;
+						Send(Step, Message);
 					}
 				}
 				Finished += Client.Queue.NextTick() >= TickCount ? 1 : 0;
 			}
 		}
 
+		// The checksums of the last ticks are still on their way
+		for (uint32 Drain = 0; Drain <= MaxLatency; ++Drain, ++Step)
+		{
+			Deliver(Step);
+		}
+
 		const FReplay& First = Clients[0].Recorder.GetReplay();
 		Result.Replay = First;
-		Result.bAgreed = bPacketsOk && Finished == Clients.Num();
+		Result.Desync = Clients[0].Detector.GetReport();
+		Result.bReportsMatch = true;
+		for (int32 ClientIndex = 0; ClientIndex < Clients.Num(); ++ClientIndex)
+		{
+			const FDesyncDetector& Detector = Clients[ClientIndex].Detector;
+			Result.ClientsDetecting += Detector.HasDesync() ? 1 : 0;
+			if (Detector.HasDesync() != Clients[0].Detector.HasDesync()
+				|| (Detector.HasDesync() && (Detector.GetReport().TickCount != Result.Desync.TickCount || Detector.GetReport().Suspects.Num() != Result.Desync.Suspects.Num())))
+			{
+				Result.bReportsMatch = false;
+			}
+		}
+
+		// Without a desync, every checkpoint of the game must have been verified by every client
+		const uint32 Interval = ChecksumInterval > 0 ? ChecksumInterval : 1;
+		const uint32 LastCheckpoint = TickCount / Interval * Interval;
+		bool bVerified = true;
+		for (int32 ClientIndex = 0; ClientIndex < Clients.Num(); ++ClientIndex)
+		{
+			bVerified &= Clients[ClientIndex].Detector.VerifiedTick() == LastCheckpoint;
+		}
+
+		Result.bAgreed = bPacketsOk && Finished == Clients.Num() && Result.ClientsDetecting == 0 && bVerified;
 		for (int32 ClientIndex = 1; Result.bAgreed && ClientIndex < Clients.Num(); ++ClientIndex)
 		{
 			const FReplay& Other = Clients[ClientIndex].Recorder.GetReplay();
