@@ -74,6 +74,17 @@ bool FDFSimFixedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("x / 0 saturates up"), (FFixed::FromInt(1) / FFixed()).Raw, MAX_int32);
 	TestEqual(TEXT("-x / 0 saturates down"), (FFixed::FromInt(-1) / FFixed()).Raw, MIN_int32);
 	TestEqual(TEXT("Max + 1 wraps"), (FFixed::Max() + FFixed::FromRaw(1)).Raw, MIN_int32);
+
+	TestEqual(TEXT("1.5 * 3"), (OneAndAHalf * 3).Raw, 0x48000);
+	TestEqual(TEXT("3 * 1.5"), (3 * OneAndAHalf).Raw, 0x48000);
+	TestEqual(TEXT("-1.5 * 3"), (-OneAndAHalf * 3).Raw, -0x48000);
+	TestEqual(TEXT("Max * 2 wraps"), (FFixed::Max() * 2).Raw, -2);
+
+	TestTrue(TEXT("1 < 2"), FFixed::FromInt(1) < FFixed::FromInt(2));
+	TestTrue(TEXT("2 >= 2"), FFixed::FromInt(2) >= FFixed::FromInt(2));
+	TestTrue(TEXT("-1 < 0"), FFixed::FromInt(-1) < FFixed());
+	TestTrue(TEXT("1 != 2"), FFixed::FromInt(1) != FFixed::FromInt(2));
+	TestTrue(TEXT("Same raw is equal"), FFixed::FromRaw(7) == FFixed::FromRaw(7));
 	return true;
 }
 
