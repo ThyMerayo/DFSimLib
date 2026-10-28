@@ -6,6 +6,8 @@
 //
 //   ReplayTool record <seed> <ticks> <interval> <players> [file]   record a random game, print it, optionally save it
 //   ReplayTool run <file>                                          replay a saved game and verify its checksums
+//   ReplayTool lockstep <seed> <ticks> <interval> <players> <delay> play a game between clients over a simulated
+//                                                                  network and check they all agree
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -19,6 +21,7 @@
 #include "Replay/ByteStream.h"
 #include "Replay/Replay.h"
 #include "Replay/ReplayRunner.h"
+#include "Testing/LockstepSession.h"
 #include "Testing/ReplayGenerator.h"
 #include "Testing/ToySim.h"
 
@@ -103,6 +106,40 @@ static int Record(int Argc, char** Argv)
 	return 0;
 }
 
+static int Lockstep(int Argc, char** Argv)
+{
+	if (Argc < 7)
+	{
+		return 2;
+	}
+	const uint64 Seed = std::strtoull(Argv[2], nullptr, 10);
+	const uint32 Ticks = static_cast<uint32>(std::strtoul(Argv[3], nullptr, 10));
+	const uint32 Interval = static_cast<uint32>(std::strtoul(Argv[4], nullptr, 10));
+	const uint16 Players = static_cast<uint16>(std::strtoul(Argv[5], nullptr, 10));
+	const uint32 Delay = static_cast<uint32>(std::strtoul(Argv[6], nullptr, 10));
+	if (Interval == 0 || Players == 0)
+	{
+		return 2;
+	}
+
+	const FLockstepSessionResult Session = RunLockstepSession(Seed, Ticks, Interval, Players, Delay);
+	FByteWriter Writer;
+	Session.Replay.Write(Writer);
+
+	std::printf("lockstep seed=%llu ticks=%u interval=%u players=%u delay=%u\n", static_cast<unsigned long long>(Seed), Ticks, Interval, static_cast<unsigned>(Players), Delay);
+	std::printf("commands %d\n", Session.Replay.Commands.Num());
+	std::printf("bytes %d\n", Writer.Bytes.Num());
+	std::printf("filehash %016llx\n", static_cast<unsigned long long>(HashBytes(Writer.Bytes)));
+	PrintChecksums(Session.Replay);
+	if (!Session.bAgreed)
+	{
+		std::printf("clients DISAGREE\n");
+		return 1;
+	}
+	std::printf("clients agree\n");
+	return 0;
+}
+
 static int Run(int Argc, char** Argv)
 {
 	if (Argc < 3)
@@ -157,9 +194,13 @@ int main(int Argc, char** Argv)
 	{
 		Result = Run(Argc, Argv);
 	}
+	else if (Argc >= 2 && std::strcmp(Argv[1], "lockstep") == 0)
+	{
+		Result = Lockstep(Argc, Argv);
+	}
 	if (Result == 2)
 	{
-		std::fprintf(stderr, "usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file>\n");
+		std::fprintf(stderr, "usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file> | lockstep <seed> <ticks> <interval> <players> <delay>\n");
 	}
 	return Result;
 }
