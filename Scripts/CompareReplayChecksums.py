@@ -30,8 +30,17 @@ INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public"]
 # seed, ticks, checksum interval, players
 SCENARIOS = [("1", "20000", "1000", "4"), ("90210", "50000", "2500", "8"), ("18446744073709551615", "7777", "7", "1")]
 
-# seed, ticks, checksum interval, players, input delay: games between clients over a simulated network
-LOCKSTEP_SCENARIOS = [("3", "20000", "1000", "4", "3"), ("77", "30000", "500", "8", "0"), ("18446744073709551615", "5000", "10", "2", "9")]
+# seed, ticks, checksum interval, players, input delay [, faulty client, fault tick]: games between clients over a
+# simulated network
+LOCKSTEP_SCENARIOS = [
+    ("3", "20000", "1000", "4", "3"),
+    ("77", "30000", "500", "8", "0"),
+    ("18446744073709551615", "5000", "10", "2", "9"),
+    # the same plus: client, tick at which that client's simulation is broken; every client must find the desync
+    ("5", "20000", "500", "4", "3", "2", "7777"),
+    ("21", "6000", "25", "8", "1", "0", "1"),
+    ("34", "6000", "25", "2", "4", "1", "3000"),
+]
 
 
 class Config:

@@ -6,8 +6,10 @@
 //
 //   ReplayTool record <seed> <ticks> <interval> <players> [file]   record a random game, print it, optionally save it
 //   ReplayTool run <file>                                          replay a saved game and verify its checksums
-//   ReplayTool lockstep <seed> <ticks> <interval> <players> <delay> play a game between clients over a simulated
-//                                                                  network and check they all agree
+//   ReplayTool lockstep <seed> <ticks> <interval> <players> <delay> [faultClient faultTick]
+//                                                                  play a game between clients over a simulated
+//                                                                  network; check they all agree, or that they all
+//                                                                  find the desync injected with the fault
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -122,7 +124,15 @@ static int Lockstep(int Argc, char** Argv)
 		return 2;
 	}
 
-	const FLockstepSessionResult Session = RunLockstepSession(Seed, Ticks, Interval, Players, Delay);
+	// Optionally break one client's simulation at a tick, to see the desync detectors find it
+	FLockstepFault Fault;
+	if (Argc >= 9)
+	{
+		Fault.Client = static_cast<int32>(std::strtol(Argv[7], nullptr, 10));
+		Fault.Tick = static_cast<uint32>(std::strtoul(Argv[8], nullptr, 10));
+	}
+
+	const FLockstepSessionResult Session = RunLockstepSession(Seed, Ticks, Interval, Players, Delay, Fault);
 	FByteWriter Writer;
 	Session.Replay.Write(Writer);
 
@@ -131,6 +141,24 @@ static int Lockstep(int Argc, char** Argv)
 	std::printf("bytes %d\n", Writer.Bytes.Num());
 	std::printf("filehash %016llx\n", static_cast<unsigned long long>(HashBytes(Writer.Bytes)));
 	PrintChecksums(Session.Replay);
+	if (Fault.Client >= 0)
+	{
+		// With a fault the right outcome is that every client found the same desync
+		std::printf("fault client=%d tick=%u\n", Fault.Client, Fault.Tick);
+		std::printf("detecting %d match %d\n", Session.ClientsDetecting, Session.bReportsMatch ? 1 : 0);
+		if (Session.ClientsDetecting > 0)
+		{
+			std::printf("desync tick=%u lastgood=%u suspects=", Session.Desync.TickCount, Session.Desync.LastVerifiedTick);
+			for (int32 Index = 0; Index < Session.Desync.Suspects.Num(); ++Index)
+			{
+				std::printf("%s%u", Index > 0 ? "," : "", static_cast<unsigned>(Session.Desync.Suspects[Index]));
+			}
+			std::printf("\n");
+		}
+		const bool bFound = Session.ClientsDetecting == static_cast<int32>(Players) && Session.bReportsMatch;
+		std::printf(bFound ? "desync found\n" : "desync NOT found\n");
+		return bFound ? 0 : 1;
+	}
 	if (!Session.bAgreed)
 	{
 		std::printf("clients DISAGREE\n");
@@ -200,7 +228,7 @@ int main(int Argc, char** Argv)
 	}
 	if (Result == 2)
 	{
-		std::fprintf(stderr, "usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file> | lockstep <seed> <ticks> <interval> <players> <delay>\n");
+		std::fprintf(stderr, "usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file> | lockstep <seed> <ticks> <interval> <players> <delay> [faultClient faultTick]\n");
 	}
 	return Result;
 }
