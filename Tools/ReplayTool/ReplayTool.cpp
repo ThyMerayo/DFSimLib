@@ -140,6 +140,7 @@ static int Lockstep(int Argc, char** Argv)
 	std::printf("commands %d\n", Session.Replay.Commands.Num());
 	std::printf("bytes %d\n", Writer.Bytes.Num());
 	std::printf("filehash %016llx\n", static_cast<unsigned long long>(HashBytes(Writer.Bytes)));
+	std::printf("wire %llu %016llx\n", static_cast<unsigned long long>(Session.WireBytes), static_cast<unsigned long long>(Session.WireHash));
 	PrintChecksums(Session.Replay);
 	if (Fault.Client >= 0)
 	{

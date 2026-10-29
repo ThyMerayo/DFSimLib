@@ -1165,6 +1165,7 @@ lockstep seed=3 ticks=20000 interval=1000 players=4 delay=3
 commands 119893
 bytes 2877628
 filehash 4fd6b5410558ddca
+wire 2959234 f6f33c1a16a93c71
 checksum 0 1c5561d74a43aec7
 checksum 1 0a8095f5ba6794f3
 checksum 2 2de3f72e986a2ea6
@@ -1190,6 +1191,7 @@ lockstep seed=77 ticks=30000 interval=500 players=8 delay=0
 commands 359647
 bytes 8632044
 filehash 92a105f967830cbe
+wire 8881326 204a7291233256bb
 checksum 0 988677416455b806
 checksum 1 4271ad78732323a4
 checksum 2 8c8126d1abc29f3b
@@ -1255,6 +1257,7 @@ lockstep seed=18446744073709551615 ticks=5000 interval=10 players=2 delay=9
 commands 14956
 bytes 362980
 filehash da3881fa452a6d31
+wire 385028 ea87577b6c2ef282
 checksum 0 e2f23f9c94db9eca
 checksum 1 1331d9d8ea021930
 checksum 2 189c8a395defd322
@@ -1760,6 +1763,7 @@ lockstep seed=5 ticks=20000 interval=500 players=4 delay=3
 commands 119818
 bytes 2875988
 filehash a00f7cb863564939
+wire 2959164 588ceb58faa0f351
 checksum 0 61aae86cec15be47
 checksum 1 aa35bd6b367846f1
 checksum 2 7cb5030ff85294b9
@@ -1808,6 +1812,7 @@ lockstep seed=21 ticks=6000 interval=25 players=8 delay=1
 commands 71783
 bytes 1724748
 filehash 29b23ae4dc11482c
+wire 1802734 2d38593b5590b84c
 checksum 0 d6b6e1d19998ac0d
 checksum 1 fc93a688876855eb
 checksum 2 b27a94995efe39b9
@@ -2056,6 +2061,7 @@ lockstep seed=34 ticks=6000 interval=25 players=2 delay=4
 commands 17935
 bytes 432396
 filehash 38763c41a3c44610
+wire 450430 780338e4838086c0
 checksum 0 e553450d91c1d635
 checksum 1 b4b82cff9f636681
 checksum 2 8a4c324078672c1d

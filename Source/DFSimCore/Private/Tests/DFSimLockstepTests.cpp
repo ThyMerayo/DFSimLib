@@ -157,6 +157,10 @@ bool FDFSimLockstepSessionTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Command count"), Session.Replay.Commands.Num(), 11947);
 
+	// Everything the clients sent travelled as bytes, in the formats of InputMessage.h and DesyncDetector.h
+	TestTrue(TEXT("Bytes on the wire"), Session.WireBytes == 295182ULL);
+	TestTrue(TEXT("Hash of the bytes on the wire"), Session.WireHash == 0x5b2e626f802dac46ULL);
+
 	// What the recorder wrote is a valid replay: it survives the byte format and plays back to the same checksums
 	DFSim::FByteWriter Writer;
 	Session.Replay.Write(Writer);
