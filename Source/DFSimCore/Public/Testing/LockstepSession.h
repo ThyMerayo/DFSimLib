@@ -4,8 +4,11 @@
 
 #include "CoreMinimal.h"
 
+#include "Hash/StateHasher.h"
 #include "Lockstep/DesyncDetector.h"
+#include "Lockstep/InputMessage.h"
 #include "Lockstep/LockstepQueue.h"
+#include "Lockstep/MessageHeader.h"
 #include "Random/Pcg32.h"
 #include "Replay/Command.h"
 #include "Replay/Replay.h"
@@ -32,6 +35,11 @@ namespace DFSim
 		int32 ClientsDetecting = 0;
 		bool bReportsMatch = false;
 
+		// Everything the clients sent, as bytes: how many and a hash of them in sending order, so that the byte formats
+		// are part of what the cross-compiler comparison checks
+		uint64 WireBytes = 0;
+		uint64 WireHash = 0;
+
 		// What client 0 recorded
 		FReplay Replay;
 
@@ -40,25 +48,20 @@ namespace DFSim
 	};
 
 	// Plays a whole game between PlayerCount clients, each with its own queue, toy simulation, recorder and desync
-	// detector, over a simulated network: every packet, input or checksum, reaches every client (the sender included)
-	// after a random delay of one to MaxLatency steps, so packets overtake each other. Inputs, delays and the order of
+	// detector, over a simulated network: every message, input or checksum, is serialized to bytes and reaches every
+	// client (the sender included), where it is parsed again, after a random delay of one to MaxLatency steps, so
+	// messages overtake each other. Inputs, delays and the order of
 	// delivery all derive from Seed, so the result is the same on every platform and compiler.
 	[[nodiscard]] inline FLockstepSessionResult RunLockstepSession(
 		uint64 Seed, uint32 TickCount, uint32 ChecksumInterval, uint16 PlayerCount, uint32 InputDelay, FLockstepFault Fault = FLockstepFault())
 	{
 		constexpr uint32 MaxLatency = 5;
-		constexpr uint32 MaxCommands = 3;
+		constexpr uint32 MaxCommandsPerTick = 3;
 
 		struct FPacket
 		{
 			uint16 To = 0;
-			uint16 From = 0;
-			// For a checksum packet, the number of ticks the hash is of
-			uint32 Tick = 0;
-			int32 Count = 0;
-			FCommand Commands[MaxCommands];
-			bool bChecksum = false;
-			uint64 Hash = 0;
+			TArray<uint8> Bytes;
 		};
 
 		struct FClient
@@ -92,6 +95,7 @@ namespace DFSim
 		TArray<FPacket> Mailboxes[MaxLatency + 1];
 		FPcg32 Network(Seed, 2);
 		bool bPacketsOk = true;
+		FStateHasher WireHasher;
 
 		auto Deliver = [&](uint64 Step) {
 			TArray<FPacket>& Arriving = Mailboxes[Step % (MaxLatency + 1)];
@@ -99,23 +103,52 @@ namespace DFSim
 			{
 				const FPacket& Packet = Arriving[Index];
 				FClient& Receiver = Clients[Packet.To];
-				if (Packet.bChecksum)
+
+				FByteReader Reader(Packet.Bytes);
+				EMessageType Type = EMessageType::Input;
+				if (!FMessageHeader::Read(Reader, Type))
 				{
+					bPacketsOk = false;
+					continue;
+				}
+				// The body is everything after the header
+				FByteReader Body(Packet.Bytes.GetData() + FMessageHeader::SerializedSize, Packet.Bytes.Num() - FMessageHeader::SerializedSize);
+				if (Type == EMessageType::Checksum)
+				{
+					FChecksumMessage Message;
+					if (!FChecksumMessage::Read(Body, Message))
+					{
+						bPacketsOk = false;
+						continue;
+					}
 					// Once a desync is found the detector judges nothing more, and may refuse what comes after
-					bPacketsOk &= Receiver.Detector.Submit(Packet.From, Packet.Tick, Packet.Hash) == EChecksumResult::Accepted || Receiver.Detector.HasDesync();
+					bPacketsOk &= Receiver.Detector.Submit(Message.Player, Message.TickCount, Message.Hash) == EChecksumResult::Accepted || Receiver.Detector.HasDesync();
 				}
 				else
 				{
-					bPacketsOk &= Receiver.Queue.Submit(Packet.From, Packet.Tick, Packet.Commands, Packet.Count) == ESubmitResult::Accepted;
+					FInputMessage Message;
+					if (!FInputMessage::Read(Body, Message))
+					{
+						bPacketsOk = false;
+						continue;
+					}
+					bPacketsOk &= Receiver.Queue.Submit(Message.Player, Message.Tick, Message.Commands.GetData(), Message.Commands.Num()) == ESubmitResult::Accepted;
 				}
 			}
 			Arriving.Reset();
 		};
 
-		auto Send = [&](uint64 Step, FPacket Packet) {
+		auto Send = [&](uint64 Step, const FByteWriter& Message) {
+			Result.WireBytes += static_cast<uint64>(Message.Bytes.Num());
+			for (int32 Index = 0; Index < Message.Bytes.Num(); ++Index)
+			{
+				WireHasher.AddU8(Message.Bytes[Index]);
+			}
 			for (uint16 To = 0; To < PlayerCount; ++To)
 			{
+				FPacket Packet;
 				Packet.To = To;
+				Packet.Bytes = Message.Bytes;
 				Mailboxes[(Step + 1 + Network.NextBounded(MaxLatency)) % (MaxLatency + 1)].Add(Packet);
 			}
 		};
@@ -140,19 +173,24 @@ namespace DFSim
 					{
 						// Its own stream per player and tick, so the input does not depend on the order clients run in
 						FPcg32 Input(Seed ^ (static_cast<uint64>(Client.NextIssue) * 0x9E3779B97F4A7C15ull), 16 + static_cast<uint64>(ClientIndex));
-						FPacket Packet;
-						Packet.From = static_cast<uint16>(ClientIndex);
-						Packet.Tick = Client.NextIssue;
-						Packet.Count = static_cast<int32>(Input.NextBounded(MaxCommands + 1));
-						for (int32 Command = 0; Command < Packet.Count; ++Command)
+						FInputMessage Message;
+						Message.Player = static_cast<uint16>(ClientIndex);
+						Message.Tick = Client.NextIssue;
+						const uint32 Count = Input.NextBounded(MaxCommandsPerTick + 1);
+						for (uint32 Index = 0; Index < Count; ++Index)
 						{
-							Packet.Commands[Command].Type = static_cast<uint16>(Input.NextBounded(3));
+							FCommand Command;
+							Command.Type = static_cast<uint16>(Input.NextBounded(3));
 							for (int32 Arg = 0; Arg < 4; ++Arg)
 							{
-								Packet.Commands[Command].Args[Arg] = static_cast<int32>(Input.Next());
+								Command.Args[Arg] = static_cast<int32>(Input.Next());
 							}
+							Message.Commands.Add(Command);
 						}
-						Send(Step, Packet);
+						FByteWriter Wire;
+						FMessageHeader::Write(Wire, EMessageType::Input);
+						bPacketsOk &= Message.Write(Wire);
+						Send(Step, Wire);
 						++Client.NextIssue;
 					}
 
@@ -178,12 +216,14 @@ namespace DFSim
 						const uint64 Hash = Client.Sim.Hash();
 						Client.Recorder.RecordChecksum(Hash);
 
-						FPacket Message;
-						Message.From = static_cast<uint16>(ClientIndex);
-						Message.Tick = Client.Recorder.GetReplay().TickCount;
-						Message.bChecksum = true;
+						FChecksumMessage Message;
+						Message.Player = static_cast<uint16>(ClientIndex);
+						Message.TickCount = Client.Recorder.GetReplay().TickCount;
 						Message.Hash = Hash;
-						Send(Step, Message);
+						FByteWriter Wire;
+						FMessageHeader::Write(Wire, EMessageType::Checksum);
+						Message.Write(Wire);
+						Send(Step, Wire);
 					}
 				}
 				Finished += Client.Queue.NextTick() >= TickCount ? 1 : 0;
@@ -196,6 +236,7 @@ namespace DFSim
 			Deliver(Step);
 		}
 
+		Result.WireHash = WireHasher.Finish();
 		const FReplay& First = Clients[0].Recorder.GetReplay();
 		Result.Replay = First;
 		Result.Desync = Clients[0].Detector.GetReport();
