@@ -42,6 +42,14 @@ LOCKSTEP_SCENARIOS = [
     ("34", "6000", "25", "2", "4", "1", "3000"),
 ]
 
+# seed, ticks, checksum interval, players, tick of the snapshot: restore the simulation from its snapshot and play on
+SNAPSHOT_SCENARIOS = [
+    ("1", "20000", "1000", "4", "7500"),
+    ("90210", "50000", "2500", "8", "25000"),
+    ("18446744073709551615", "7777", "7", "1", "5000"),
+    ("4", "3000", "100", "3", "0"),
+]
+
 
 class Config:
     def __init__(self, label, build):
@@ -125,6 +133,12 @@ def record_all(exe, save_to=None):
         output += result.stdout.replace("\r\n", "\n")
     for scenario in LOCKSTEP_SCENARIOS:
         command = [str(exe), "lockstep", *scenario]
+        result = run(command)
+        if result.returncode != 0:
+            raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
+        output += result.stdout.replace("\r\n", "\n")
+    for scenario in SNAPSHOT_SCENARIOS:
+        command = [str(exe), "snapshot", *scenario]
         result = run(command)
         if result.returncode != 0:
             raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")

@@ -7,6 +7,7 @@
 #include "Hash/StateHasher.h"
 #include "Math/Fixed.h"
 #include "Random/Pcg32.h"
+#include "Replay/ByteStream.h"
 #include "Replay/Command.h"
 
 namespace DFSim
@@ -56,6 +57,46 @@ namespace DFSim
 				Cells[Target] += FFixed::FromInt(1) / FFixed::FromInt(3);
 			}
 			++Tick;
+		}
+
+		void Save(FByteWriter& Out) const
+		{
+			Out.WriteU32(Tick);
+			Out.WriteU64(Rng.State);
+			Out.WriteU64(Rng.Inc);
+			Out.WriteU32(static_cast<uint32>(Cells.Num()));
+			for (int32 Index = 0; Index < Cells.Num(); ++Index)
+			{
+				Out.WriteI32(Cells[Index].Raw);
+			}
+		}
+
+		// Returns false, leaving the simulation as it was, when the bytes are truncated or cannot be a saved state
+		[[nodiscard]] bool Load(FByteReader& In)
+		{
+			const uint32 LoadedTick = In.ReadU32();
+			const uint64 LoadedState = In.ReadU64();
+			const uint64 LoadedInc = In.ReadU64();
+			const uint32 Count = In.ReadU32();
+			// The increment of a generator is always odd, and the number of cells is fixed
+			if (In.bFailed || (LoadedInc & 1) == 0 || Count != static_cast<uint32>(CellCount))
+			{
+				return false;
+			}
+			TArray<FFixed> LoadedCells;
+			for (int32 Index = 0; Index < CellCount; ++Index)
+			{
+				LoadedCells.Add(FFixed::FromRaw(In.ReadI32()));
+			}
+			if (In.bFailed)
+			{
+				return false;
+			}
+			Tick = LoadedTick;
+			Rng.State = LoadedState;
+			Rng.Inc = LoadedInc;
+			Cells = LoadedCells;
+			return true;
 		}
 
 		[[nodiscard]] uint64 Hash() const

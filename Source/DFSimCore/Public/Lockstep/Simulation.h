@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Replay/ByteStream.h"
 #include "Replay/Command.h"
 
 namespace DFSim
@@ -21,5 +22,16 @@ namespace DFSim
 
 		// A hash of the whole state after the ticks run so far
 		[[nodiscard]] virtual uint64 Hash() const = 0;
+
+		// The number of ticks run so far
+		[[nodiscard]] virtual uint32 GetTick() const = 0;
+
+		// Writes the whole state: everything a simulation of the same version needs to go on from here exactly as this
+		// one would, the random number generators included. It is what FSnapshot stores.
+		virtual void Save(FByteWriter& Out) const = 0;
+
+		// Replaces the state with one written by Save, starting at the reader's position. Returns false, leaving the
+		// simulation as it was, when the bytes are truncated or make no sense; it never trusts what it reads.
+		[[nodiscard]] virtual bool Load(FByteReader& In) = 0;
 	};
 } // namespace DFSim
