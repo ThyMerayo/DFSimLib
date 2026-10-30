@@ -15,6 +15,9 @@
 //                                                                  atTick ticks, restore the bytes into another
 //                                                                  simulation and check that the rest of the game
 //                                                                  gives the checksums of the full run
+//   ReplayTool factory <seed> <ticks> <interval> <players> <atTick>
+//                                                                  the same on the factory simulation, with a random
+//                                                                  game of building and removing
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -24,11 +27,13 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "Factory/FactorySimulation.h"
 #include "Hash/StateHasher.h"
 #include "Replay/ByteStream.h"
 #include "Replay/Replay.h"
 #include "Replay/ReplayRunner.h"
 #include "Snapshot/Snapshot.h"
+#include "Testing/FactoryReplayGenerator.h"
 #include "Testing/LockstepSession.h"
 #include "Testing/ReplayGenerator.h"
 #include "Testing/ToySim.h"
@@ -281,6 +286,69 @@ static int Run(int Argc, char** Argv)
 	return 0;
 }
 
+// Plays a random factory game, snapshots the world after atTick ticks and plays on from the restored copy, which
+// must agree with the original to the end; prints what the whole game came to
+static int FactoryGame(int Argc, char** Argv)
+{
+	if (Argc < 7)
+	{
+		return 2;
+	}
+	const uint64 Seed = std::strtoull(Argv[2], nullptr, 10);
+	const uint32 Ticks = static_cast<uint32>(std::strtoul(Argv[3], nullptr, 10));
+	const uint32 Interval = static_cast<uint32>(std::strtoul(Argv[4], nullptr, 10));
+	const uint16 Players = static_cast<uint16>(std::strtoul(Argv[5], nullptr, 10));
+	const uint32 At = static_cast<uint32>(std::strtoul(Argv[6], nullptr, 10));
+	if (Interval == 0 || Players == 0 || At > Ticks)
+	{
+		return 2;
+	}
+
+	const FReplay Replay = RecordFactoryReplay(Seed, Ticks, Interval, Players);
+	FByteWriter ReplayBytes;
+	Replay.Write(ReplayBytes);
+	std::printf("factory seed=%llu ticks=%u interval=%u players=%u at=%u\n", static_cast<unsigned long long>(Seed), Ticks, Interval, static_cast<unsigned>(Players), At);
+	std::printf("commands %d\n", Replay.Commands.Num());
+	std::printf("filehash %016llx\n", static_cast<unsigned long long>(HashBytes(ReplayBytes.Bytes)));
+
+	FFactorySimulation Original(Seed);
+	TArray<uint64> Ignored;
+	if (!RunReplay(Replay, Original, Ignored, 0, At))
+	{
+		return 1;
+	}
+	const FSnapshot Snapshot = FSnapshot::Capture(Original, FFactorySimulation::Version);
+	FByteWriter Writer;
+	Snapshot.Write(Writer);
+	std::printf("snapshot bytes %d filehash %016llx statehash %016llx\n", Writer.Bytes.Num(), static_cast<unsigned long long>(HashBytes(Writer.Bytes)), static_cast<unsigned long long>(Snapshot.Hash));
+
+	FByteReader Reader(Writer.Bytes);
+	FSnapshot Received;
+	FFactorySimulation Restored(Seed + 1);
+	if (!FSnapshot::Read(Reader, Received) || !Received.Restore(Restored, FFactorySimulation::Version))
+	{
+		std::printf("restore FAILED\n");
+		return 1;
+	}
+
+	TArray<uint64> Checksums;
+	const bool bPlayed = RunReplay(Replay, Restored, Checksums, At);
+	TArray<uint64> Expected;
+	for (int32 Index = static_cast<int32>(At / Interval); Index < Replay.Checksums.Num(); ++Index)
+	{
+		Expected.Add(Replay.Checksums[Index]);
+	}
+	if (!bPlayed || FindFirstMismatch(Checksums, Expected) >= 0)
+	{
+		std::printf("factory MISMATCH\n");
+		return 1;
+	}
+	PrintChecksums(Replay);
+	std::printf("world buildings %d placed %u removed %u refused %u\n", Restored.CountBuildings(), Restored.GetPlaced(), Restored.GetRemoved(), Restored.GetRefused());
+	std::printf("restore ok\n");
+	return 0;
+}
+
 int main(int Argc, char** Argv)
 {
 	int Result = 2;
@@ -299,6 +367,10 @@ int main(int Argc, char** Argv)
 	else if (Argc >= 2 && std::strcmp(Argv[1], "snapshot") == 0)
 	{
 		Result = SnapshotGame(Argc, Argv);
+	}
+	else if (Argc >= 2 && std::strcmp(Argv[1], "factory") == 0)
+	{
+		Result = FactoryGame(Argc, Argv);
 	}
 	if (Result == 2)
 	{

@@ -50,6 +50,13 @@ SNAPSHOT_SCENARIOS = [
     ("4", "3000", "100", "3", "0"),
 ]
 
+# seed, ticks, checksum interval, players, tick of the snapshot: the same on the factory simulation
+FACTORY_SCENARIOS = [
+    ("1", "20000", "1000", "4", "7500"),
+    ("90210", "30000", "500", "8", "12345"),
+    ("18446744073709551615", "7777", "7", "1", "5000"),
+]
+
 
 class Config:
     def __init__(self, label, build):
@@ -139,6 +146,12 @@ def record_all(exe, save_to=None):
         output += result.stdout.replace("\r\n", "\n")
     for scenario in SNAPSHOT_SCENARIOS:
         command = [str(exe), "snapshot", *scenario]
+        result = run(command)
+        if result.returncode != 0:
+            raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
+        output += result.stdout.replace("\r\n", "\n")
+    for scenario in FACTORY_SCENARIOS:
+        command = [str(exe), "factory", *scenario]
         result = run(command)
         if result.returncode != 0:
             raise RuntimeError(f"{' '.join(command)} failed:\n{result.stdout}{result.stderr}")
