@@ -10,6 +10,11 @@
 //                                                                  play a game between clients over a simulated
 //                                                                  network; check they all agree, or that they all
 //                                                                  find the desync injected with the fault
+//   ReplayTool snapshot <seed> <ticks> <interval> <players> <atTick>
+//                                                                  record a random game, snapshot the simulation after
+//                                                                  atTick ticks, restore the bytes into another
+//                                                                  simulation and check that the rest of the game
+//                                                                  gives the checksums of the full run
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -23,9 +28,11 @@
 #include "Replay/ByteStream.h"
 #include "Replay/Replay.h"
 #include "Replay/ReplayRunner.h"
+#include "Snapshot/Snapshot.h"
 #include "Testing/LockstepSession.h"
 #include "Testing/ReplayGenerator.h"
 #include "Testing/ToySim.h"
+#include "Testing/ToySimulation.h"
 
 using namespace DFSim;
 
@@ -169,6 +176,68 @@ static int Lockstep(int Argc, char** Argv)
 	return 0;
 }
 
+static int SnapshotGame(int Argc, char** Argv)
+{
+	if (Argc < 7)
+	{
+		return 2;
+	}
+	const uint64 Seed = std::strtoull(Argv[2], nullptr, 10);
+	const uint32 Ticks = static_cast<uint32>(std::strtoul(Argv[3], nullptr, 10));
+	const uint32 Interval = static_cast<uint32>(std::strtoul(Argv[4], nullptr, 10));
+	const uint16 Players = static_cast<uint16>(std::strtoul(Argv[5], nullptr, 10));
+	const uint32 At = static_cast<uint32>(std::strtoul(Argv[6], nullptr, 10));
+	if (Interval == 0 || Players == 0 || At > Ticks)
+	{
+		return 2;
+	}
+
+	const FReplay Replay = RecordRandomReplay(Seed, Ticks, Interval, Players);
+	FToySimulation Original(Seed);
+	TArray<uint64> Ignored;
+	if (!RunReplay(Replay, Original, Ignored, 0, At))
+	{
+		return 1;
+	}
+	const FSnapshot Snapshot = FSnapshot::Capture(Original, FToySim::Version);
+	FByteWriter Writer;
+	Snapshot.Write(Writer);
+
+	std::printf("snapshot seed=%llu ticks=%u interval=%u players=%u at=%u\n", static_cast<unsigned long long>(Seed), Ticks, Interval, static_cast<unsigned>(Players), At);
+	std::printf("bytes %d\n", Writer.Bytes.Num());
+	std::printf("filehash %016llx\n", static_cast<unsigned long long>(HashBytes(Writer.Bytes)));
+	std::printf("statehash %016llx\n", static_cast<unsigned long long>(Snapshot.Hash));
+
+	// Through the bytes, into a simulation that began as another game
+	FByteReader Reader(Writer.Bytes);
+	FSnapshot Received;
+	FToySimulation Restored(Seed + 1);
+	if (!FSnapshot::Read(Reader, Received) || !Received.Restore(Restored, FToySim::Version))
+	{
+		std::printf("restore FAILED\n");
+		return 1;
+	}
+
+	TArray<uint64> Checksums;
+	const bool bPlayed = RunReplay(Replay, Restored, Checksums, At);
+	for (int32 Index = 0; Index < Checksums.Num(); ++Index)
+	{
+		std::printf("checksum %u %016llx\n", At / Interval + static_cast<uint32>(Index), static_cast<unsigned long long>(Checksums[Index]));
+	}
+	TArray<uint64> Expected;
+	for (int32 Index = static_cast<int32>(At / Interval); Index < Replay.Checksums.Num(); ++Index)
+	{
+		Expected.Add(Replay.Checksums[Index]);
+	}
+	if (!bPlayed || FindFirstMismatch(Checksums, Expected) >= 0)
+	{
+		std::printf("snapshot MISMATCH\n");
+		return 1;
+	}
+	std::printf("restore ok\n");
+	return 0;
+}
+
 static int Run(int Argc, char** Argv)
 {
 	if (Argc < 3)
@@ -227,9 +296,14 @@ int main(int Argc, char** Argv)
 	{
 		Result = Lockstep(Argc, Argv);
 	}
+	else if (Argc >= 2 && std::strcmp(Argv[1], "snapshot") == 0)
+	{
+		Result = SnapshotGame(Argc, Argv);
+	}
 	if (Result == 2)
 	{
-		std::fprintf(stderr, "usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file> | lockstep <seed> <ticks> <interval> <players> <delay> [faultClient faultTick]\n");
+		std::fprintf(stderr,
+			"usage: ReplayTool record <seed> <ticks> <interval> <players> [file] | run <file> | lockstep <seed> <ticks> <interval> <players> <delay> [faultClient faultTick] | snapshot <seed> <ticks> <interval> <players> <atTick>\n");
 	}
 	return Result;
 }
