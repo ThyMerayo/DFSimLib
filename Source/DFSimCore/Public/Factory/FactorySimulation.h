@@ -32,6 +32,14 @@ namespace DFSim
 		Count
 	};
 
+	// What travels on belts and is stored in chests
+	enum class EItem : uint8
+	{
+		None = 0,
+		Ore,
+		Count
+	};
+
 	// The Type of the commands the factory understands. Args are listed per command; anything else is refused.
 	enum class EFactoryCommand : uint16
 	{
@@ -67,18 +75,33 @@ namespace DFSim
 
 		// The player who built it
 		uint16 Owner = 0;
+
+		// On a belt: the item it carries, if any (one at a time)
+		uint8 Item = 0;
+
+		// In a chest: how many items it holds
+		uint32 Count = 0;
 	};
 
 	// The factory on a tile grid. Everything is integers: tiles are addressed by column and row, never by position, so
-	// there is nothing to round. This holds the world and the rules of building; what the buildings do each tick comes
-	// on top of it.
+	// there is nothing to round. This holds the world, the rules of building and how items move; what the machines
+	// make out of them comes on top.
+	//
+	// A tick first carries out the commands, then moves the items, then lets the miners produce:
+	//  - Every MoveInterval ticks each belt hands its item to the tile it faces: a belt that holds nothing, or a chest
+	//    with room. Whether a belt is free is judged on how the tiles stood when the move began, so a full line does
+	//    not shift as one: only the item at its head leaves and the gap travels back along the belt. When several belts
+	//    face the same free belt the one with the lowest index wins and the others wait.
+	//  - Every MineInterval ticks each miner puts one ore on the tile it faces, if that is a belt that holds nothing or
+	//    a chest with room; otherwise it skips that turn.
+	// A chest takes any item and counts it; nothing leaves it yet.
 	//
 	// The ore is laid out from the seed when the world is made. Change the layout, the rules or the saved format and
 	// Version goes up, since replays and snapshots from before no longer mean the same.
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 1;
+		static constexpr uint32 Version = 2;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -86,6 +109,13 @@ namespace DFSim
 		// Ore comes in deposits of a diamond of this radius around a few random tiles
 		static constexpr int32 DepositCount = 8;
 		static constexpr int32 DepositRadius = 2;
+
+		// Ticks between two moves of the items on belts, and between two outputs of a miner
+		static constexpr uint32 MoveInterval = 4;
+		static constexpr uint32 MineInterval = 16;
+
+		// A chest holds this many items and then takes no more
+		static constexpr uint32 MaxStored = 1000000;
 
 		explicit FFactorySimulation(uint64 Seed)
 		{
@@ -124,6 +154,21 @@ namespace DFSim
 		[[nodiscard]] uint32 GetRemoved() const { return Removed; }
 		[[nodiscard]] uint32 GetRefused() const { return Refused; }
 
+		// How many items the miners have put out and how many the chests have taken in so far
+		[[nodiscard]] uint32 GetMined() const { return Mined; }
+		[[nodiscard]] uint32 GetDelivered() const { return Delivered; }
+
+		// How many items are on belts now
+		[[nodiscard]] int32 CountItemsOnBelts() const
+		{
+			int32 Count = 0;
+			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+			{
+				Count += Tiles[Index].Item != 0 ? 1 : 0;
+			}
+			return Count;
+		}
+
 		[[nodiscard]] int32 CountBuildings() const
 		{
 			int32 Count = 0;
@@ -132,6 +177,23 @@ namespace DFSim
 				Count += Tiles[Index].Building != static_cast<uint8>(EBuilding::None) ? 1 : 0;
 			}
 			return Count;
+		}
+
+		// Puts an item on an empty belt without any rule or command, for tests and tools that need a world in a given
+		// state. It is not something a player can do: the game itself never calls it. False when there is no empty belt.
+		[[nodiscard]] bool Inject(int32 X, int32 Y, EItem Item)
+		{
+			if (!InBounds(X, Y) || Item == EItem::None || Item >= EItem::Count)
+			{
+				return false;
+			}
+			FTile& Tile = Tiles[IndexOf(X, Y)];
+			if (Tile.Building != static_cast<uint8>(EBuilding::Belt) || Tile.Item != 0)
+			{
+				return false;
+			}
+			Tile.Item = static_cast<uint8>(Item);
+			return true;
 		}
 
 		// Carries out one command. The result is what Step counts; it is public so that a front end can ask first.
@@ -158,6 +220,14 @@ namespace DFSim
 					++Refused;
 				}
 			}
+			if (Tick % MoveInterval == 0)
+			{
+				MoveItems();
+			}
+			if (Tick % MineInterval == 0)
+			{
+				Mine();
+			}
 			++Tick;
 		}
 
@@ -170,12 +240,16 @@ namespace DFSim
 			Hasher.AddU32(Placed);
 			Hasher.AddU32(Removed);
 			Hasher.AddU32(Refused);
+			Hasher.AddU32(Mined);
+			Hasher.AddU32(Delivered);
 			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 			{
 				Hasher.AddU8(Tiles[Index].Ore);
 				Hasher.AddU8(Tiles[Index].Building);
 				Hasher.AddU8(Tiles[Index].Direction);
 				Hasher.AddU16(Tiles[Index].Owner);
+				Hasher.AddU8(Tiles[Index].Item);
+				Hasher.AddU32(Tiles[Index].Count);
 			}
 			return Hasher.Finish();
 		}
@@ -190,6 +264,8 @@ namespace DFSim
 			Out.WriteU32(Placed);
 			Out.WriteU32(Removed);
 			Out.WriteU32(Refused);
+			Out.WriteU32(Mined);
+			Out.WriteU32(Delivered);
 			Out.WriteU32(static_cast<uint32>(Tiles.Num()));
 			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 			{
@@ -197,6 +273,8 @@ namespace DFSim
 				Out.WriteU8(Tiles[Index].Building);
 				Out.WriteU8(Tiles[Index].Direction);
 				Out.WriteU16(Tiles[Index].Owner);
+				Out.WriteU8(Tiles[Index].Item);
+				Out.WriteU32(Tiles[Index].Count);
 			}
 		}
 
@@ -208,6 +286,8 @@ namespace DFSim
 			const uint32 LoadedPlaced = In.ReadU32();
 			const uint32 LoadedRemoved = In.ReadU32();
 			const uint32 LoadedRefused = In.ReadU32();
+			const uint32 LoadedMined = In.ReadU32();
+			const uint32 LoadedDelivered = In.ReadU32();
 			const uint32 Count = In.ReadU32();
 			// The increment of a generator is always odd, and the world has a fixed size
 			if (In.bFailed || (LoadedInc & 1) == 0 || Count != static_cast<uint32>(TileCount))
@@ -223,6 +303,8 @@ namespace DFSim
 				Tile.Building = In.ReadU8();
 				Tile.Direction = In.ReadU8();
 				Tile.Owner = In.ReadU16();
+				Tile.Item = In.ReadU8();
+				Tile.Count = In.ReadU32();
 				if (In.bFailed || !IsConsistent(Tile))
 				{
 					return false;
@@ -235,16 +317,22 @@ namespace DFSim
 			Placed = LoadedPlaced;
 			Removed = LoadedRemoved;
 			Refused = LoadedRefused;
+			Mined = LoadedMined;
+			Delivered = LoadedDelivered;
 			Tiles = LoadedTiles;
 			return true;
 		}
 
 	private:
-		// What a saved tile may hold: known values only, a miner only on ore, and an empty tile with nothing but its
-		// terrain, so that one state has exactly one set of bytes
+		// What a saved tile may hold: known values only, a miner only on ore, an item only on a belt and a count only in
+		// a chest, and an empty tile with nothing but its terrain, so that one state has exactly one set of bytes
 		[[nodiscard]] static bool IsConsistent(const FTile& Tile)
 		{
-			if (Tile.Ore > 1 || Tile.Building >= static_cast<uint8>(EBuilding::Count) || Tile.Direction >= static_cast<uint8>(EDirection::Count))
+			if (Tile.Ore > 1 || Tile.Building >= static_cast<uint8>(EBuilding::Count) || Tile.Direction >= static_cast<uint8>(EDirection::Count) || Tile.Item >= static_cast<uint8>(EItem::Count))
+			{
+				return false;
+			}
+			if ((Tile.Item != 0 && Tile.Building != static_cast<uint8>(EBuilding::Belt)) || (Tile.Count != 0 && Tile.Building != static_cast<uint8>(EBuilding::Chest)) || Tile.Count > MaxStored)
 			{
 				return false;
 			}
@@ -300,8 +388,110 @@ namespace DFSim
 			Tile.Building = static_cast<uint8>(EBuilding::None);
 			Tile.Direction = 0;
 			Tile.Owner = 0;
+			Tile.Item = 0;
+			Tile.Count = 0;
 			++Removed;
 			return EFactoryResult::Done;
+		}
+
+		// The tile a building faces, or -1 off the map
+		[[nodiscard]] static int32 Ahead(int32 Index, uint8 Direction)
+		{
+			const int32 X = Index % Width;
+			const int32 Y = Index / Width;
+			switch (static_cast<EDirection>(Direction))
+			{
+				case EDirection::East:
+					return InBounds(X + 1, Y) ? IndexOf(X + 1, Y) : -1;
+				case EDirection::North:
+					return InBounds(X, Y - 1) ? IndexOf(X, Y - 1) : -1;
+				case EDirection::West:
+					return InBounds(X - 1, Y) ? IndexOf(X - 1, Y) : -1;
+				default:
+					return InBounds(X, Y + 1) ? IndexOf(X, Y + 1) : -1;
+			}
+		}
+
+		[[nodiscard]] bool IsBelt(int32 Index) const { return Tiles[Index].Building == static_cast<uint8>(EBuilding::Belt); }
+
+		[[nodiscard]] bool IsChestWithRoom(int32 Index) const { return Tiles[Index].Building == static_cast<uint8>(EBuilding::Chest) && Tiles[Index].Count < MaxStored; }
+
+		void Deposit(int32 Chest)
+		{
+			++Tiles[Chest].Count;
+			++Delivered;
+		}
+
+		void MoveItems()
+		{
+			// A belt is free when it holds nothing as the move begins, so the moves onto belts are collected first and
+			// made after, the sources being cleared with them. A chest has no such question and fills at once.
+			TArray<int32> Sources;
+			TArray<int32> Targets;
+			TArray<uint8> Claimed;
+			Claimed.Reserve(TileCount);
+			for (int32 Index = 0; Index < TileCount; ++Index)
+			{
+				Claimed.Add(0);
+			}
+			for (int32 Index = 0; Index < TileCount; ++Index)
+			{
+				if (!IsBelt(Index) || Tiles[Index].Item == 0)
+				{
+					continue;
+				}
+				const int32 Target = Ahead(Index, Tiles[Index].Direction);
+				if (Target < 0)
+				{
+					continue;
+				}
+				if (IsBelt(Target) && Tiles[Target].Item == 0 && Claimed[Target] == 0)
+				{
+					Claimed[Target] = 1;
+					Sources.Add(Index);
+					Targets.Add(Target);
+				}
+				else if (IsChestWithRoom(Target))
+				{
+					Deposit(Target);
+					Sources.Add(Index);
+					Targets.Add(-1);
+				}
+			}
+			for (int32 Move = 0; Move < Sources.Num(); ++Move)
+			{
+				if (Targets[Move] >= 0)
+				{
+					Tiles[Targets[Move]].Item = Tiles[Sources[Move]].Item;
+				}
+				Tiles[Sources[Move]].Item = 0;
+			}
+		}
+
+		void Mine()
+		{
+			for (int32 Index = 0; Index < TileCount; ++Index)
+			{
+				if (Tiles[Index].Building != static_cast<uint8>(EBuilding::Miner))
+				{
+					continue;
+				}
+				const int32 Target = Ahead(Index, Tiles[Index].Direction);
+				if (Target < 0)
+				{
+					continue;
+				}
+				if (IsBelt(Target) && Tiles[Target].Item == 0)
+				{
+					Tiles[Target].Item = static_cast<uint8>(EItem::Ore);
+					++Mined;
+				}
+				else if (IsChestWithRoom(Target))
+				{
+					Deposit(Target);
+					++Mined;
+				}
+			}
 		}
 
 		TArray<FTile> Tiles;
@@ -310,5 +500,7 @@ namespace DFSim
 		uint32 Placed = 0;
 		uint32 Removed = 0;
 		uint32 Refused = 0;
+		uint32 Mined = 0;
+		uint32 Delivered = 0;
 	};
 } // namespace DFSim
