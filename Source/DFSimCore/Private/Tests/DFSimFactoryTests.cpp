@@ -73,9 +73,9 @@ namespace DFSim::Tests
 		}
 	}
 
-	// A miner on the first ore tile that has room for Belts belts and a chest after it to the east, all facing east;
-	// the miner's column and row come back. The chest is left out when WithChest is false.
-	bool BuildLine(FFactorySimulation& Sim, int32 Belts, bool bWithChest, int32& OutX, int32& OutY)
+	// A miner on the first ore tile that has room for Belts belts and one more building after it to the east, all
+	// facing east; the miner's column and row come back. The last building is left out when End is None.
+	bool BuildLine(FFactorySimulation& Sim, int32 Belts, EBuilding End, int32& OutX, int32& OutY)
 	{
 		for (int32 Y = 0; Y < FFactorySimulation::Height; ++Y)
 		{
@@ -91,9 +91,9 @@ namespace DFSim::Tests
 				{
 					bOk = Sim.Apply(Place(X + Belt, Y, static_cast<int32>(EBuilding::Belt), East)) == EFactoryResult::Done && bOk;
 				}
-				if (bWithChest)
+				if (End != EBuilding::None)
 				{
-					bOk = Sim.Apply(Place(X + Belts + 1, Y, static_cast<int32>(EBuilding::Chest), East)) == EFactoryResult::Done && bOk;
+					bOk = Sim.Apply(Place(X + Belts + 1, Y, static_cast<int32>(End), East)) == EFactoryResult::Done && bOk;
 				}
 				OutX = X;
 				OutY = Y;
@@ -224,7 +224,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	TArray<uint64> Ignored;
 	TestTrue(TEXT("First half"), RunReplay(Replay, First, Ignored, 0, 350));
 	const FSnapshot Snapshot = FSnapshot::Capture(First, FFactorySimulation::Version);
-	TestEqual(TEXT("Size"), Snapshot.State.Num(), 4 + 8 + 8 + 12 + 8 + 4 + FFactorySimulation::TileCount * 10);
+	TestEqual(TEXT("Size"), Snapshot.State.Num(), 4 + 8 + 8 + 12 + 12 + 4 + FFactorySimulation::TileCount * 17);
 
 	FFactorySimulation Second(Seed + 9);
 	TestTrue(TEXT("Restores"), Snapshot.Restore(Second, FFactorySimulation::Version));
@@ -264,10 +264,10 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		ExpectRefused(TEXT("A truncated save"), Cut);
 	}
 
-	// Header: tick 4, state 8, inc 8, five counters 20, tile count 4; the tiles follow, ten bytes each: terrain, building,
-	// direction, owner 2, item, count 4
-	constexpr int32 TilesAt = 4 + 8 + 8 + 20 + 4;
-	constexpr int32 TileSize = 10;
+	// Header: tick 4, state 8, inc 8, six counters 24, tile count 4; the tiles follow, 17 bytes each: terrain, building,
+	// direction, owner 2, item, ore 4, plates 4, furnace input, progress and output
+	constexpr int32 TilesAt = 4 + 8 + 8 + 24 + 4;
+	constexpr int32 TileSize = 17;
 	{
 		TArray<uint8> Bad = Good;
 		Bad[4 + 8] = 0; // an even generator increment
@@ -275,7 +275,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = Good;
-		Bad[4 + 8 + 8 + 20] = 31; // a smaller world
+		Bad[4 + 8 + 8 + 24] = 31; // a smaller world
 		ExpectRefused(TEXT("Another size"), Bad);
 	}
 	{
@@ -359,6 +359,46 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("An item on a belt"), Victim.Load(Reader));
 	}
 	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
+		Bad[TilesAt + BareTile * TileSize + 10] = 1; // plates on a belt
+		ExpectRefused(TEXT("Plates outside a chest"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Chest);
+		Bad[TilesAt + BareTile * TileSize + 14] = 1; // ore waiting in a chest
+		ExpectRefused(TEXT("Furnace state outside a furnace"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
+		Bad[TilesAt + BareTile * TileSize + 14] = FFactorySimulation::FurnaceInputMax + 1;
+		ExpectRefused(TEXT("A furnace with too much ore"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
+		Bad[TilesAt + BareTile * TileSize + 15] = FFactorySimulation::SmeltTicks;
+		ExpectRefused(TEXT("A batch that has finished but was not collected"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
+		Bad[TilesAt + BareTile * TileSize + 16] = FFactorySimulation::FurnaceOutputMax + 1;
+		ExpectRefused(TEXT("A furnace with too many plates"), Bad);
+	}
+	{
+		TArray<uint8> Fine = EmptyWriter.Bytes;
+		Fine[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
+		Fine[TilesAt + BareTile * TileSize + 14] = FFactorySimulation::FurnaceInputMax;
+		Fine[TilesAt + BareTile * TileSize + 15] = FFactorySimulation::SmeltTicks - 1;
+		Fine[TilesAt + BareTile * TileSize + 16] = FFactorySimulation::FurnaceOutputMax;
+		FFactorySimulation Victim(Seed + 1);
+		FByteReader Reader(Fine);
+		TestTrue(TEXT("A busy furnace"), Victim.Load(Reader));
+	}
+	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
 		Fine[TilesAt + OreTile * TileSize + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with ore
 		FFactorySimulation Victim(Seed + 1);
@@ -384,7 +424,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		// Miner, three belts, chest: the first ore is put out in tick 0, hops every fourth tick and arrives in tick 12
 		FFactorySimulation Sim(1);
 		int32 X = 0, Y = 0;
-		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, true, X, Y)))
+		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, EBuilding::Chest, X, Y)))
 		{
 			return false;
 		}
@@ -407,7 +447,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		// A belt that leads nowhere backs up to the miner, which then waits
 		FFactorySimulation Sim(1);
 		int32 X = 0, Y = 0;
-		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, false, X, Y)))
+		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, EBuilding::None, X, Y)))
 		{
 			return false;
 		}
@@ -483,7 +523,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		FByteWriter Writer;
 		Sim.Save(Writer);
 		// The chest's count is the last four bytes of its tile; fill it to the limit
-		const int32 ChestAt = 4 + 8 + 8 + 20 + 4 + FFactorySimulation::IndexOf(4, 3) * 10 + 6;
+		const int32 ChestAt = 4 + 8 + 8 + 24 + 4 + FFactorySimulation::IndexOf(4, 3) * 17 + 6;
 		TArray<uint8> Bytes = Writer.Bytes;
 		const uint32 Max = FFactorySimulation::MaxStored;
 		for (int32 Index = 0; Index < 4; ++Index)
@@ -496,6 +536,95 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		StepTicks(Sim, 20);
 		TestEqual(TEXT("Nothing went in"), Sim.GetDelivered(), 0u);
 		TestEqual(TEXT("The item waits"), int32(Sim.GetTile(3, 3).Item), 1);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFurnaceTest, "DFSim.Core.Factory.Furnace", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	const int32 Belt = static_cast<int32>(EBuilding::Belt);
+	const int32 Furnace = static_cast<int32>(EBuilding::Furnace);
+	const int32 Chest = static_cast<int32>(EBuilding::Chest);
+	const int32 East = static_cast<int32>(EDirection::East);
+	const int32 Row = 10;
+
+	{
+		// Belt, furnace, belt, chest. The ore enters the furnace in tick 0, which starts the batch; the plate is there
+		// after tick 31, leaves in tick 32, the next move, and reaches the chest in tick 36.
+		FFactorySimulation Sim(1);
+		TestEqual(TEXT("Belt in"), Sim.Apply(Place(5, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Furnace"), Sim.Apply(Place(6, Row, Furnace, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Belt out"), Sim.Apply(Place(7, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(8, Row, Chest, East)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded"), Sim.Inject(5, Row, EItem::Ore));
+
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("The furnace took the ore and started"), int32(Sim.GetTile(6, Row).Progress), 1);
+		TestEqual(TEXT("Nothing waiting"), int32(Sim.GetTile(6, Row).Input), 0);
+		TestEqual(TEXT("The belt is empty"), int32(Sim.GetTile(5, Row).Item), 0);
+		StepTicks(Sim, 30);
+		TestEqual(TEXT("Not yet smelted"), Sim.GetSmelted(), 0u);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("Smelted in tick 31"), Sim.GetSmelted(), 1u);
+		TestEqual(TEXT("A plate waits"), int32(Sim.GetTile(6, Row).Output), 1);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("It left in tick 32"), int32(Sim.GetTile(6, Row).Output), 0);
+		TestEqual(TEXT("Onto the belt as a plate"), int32(Sim.GetTile(7, Row).Item), int32(EItem::Plate));
+		StepTicks(Sim, 4);
+		TestEqual(TEXT("Into the chest, as a plate"), Sim.GetTile(8, Row).Plates, 1u);
+		TestEqual(TEXT("No ore there"), Sim.GetTile(8, Row).Count, 0u);
+		TestEqual(TEXT("Delivered"), Sim.GetDelivered(), 1u);
+	}
+
+	{
+		// A furnace does not take plates: they wait on the belt in front of it
+		FFactorySimulation Sim(1);
+		TestEqual(TEXT("Belt"), Sim.Apply(Place(5, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Furnace"), Sim.Apply(Place(6, Row, Furnace, East)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded with a plate"), Sim.Inject(5, Row, EItem::Plate));
+		StepTicks(Sim, 40);
+		TestEqual(TEXT("Still on the belt"), int32(Sim.GetTile(5, Row).Item), int32(EItem::Plate));
+		TestEqual(TEXT("Nothing taken"), int32(Sim.GetTile(6, Row).Input) + int32(Sim.GetTile(6, Row).Progress), 0);
+	}
+
+	{
+		// A furnace with nowhere to put its plates fills up and stops: four waiting, four ore waiting, the rest backed up
+		FFactorySimulation Sim(1);
+		int32 X = 0, Y = 0;
+		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 2, EBuilding::Furnace, X, Y)))
+		{
+			return false;
+		}
+		StepTicks(Sim, 2000);
+		const FTile& Oven = Sim.GetTile(X + 3, Y);
+		TestEqual(TEXT("Plates waiting"), int32(Oven.Output), int32(FFactorySimulation::FurnaceOutputMax));
+		TestEqual(TEXT("Ore waiting"), int32(Oven.Input), int32(FFactorySimulation::FurnaceInputMax));
+		TestEqual(TEXT("Idle"), int32(Oven.Progress), 0);
+		TestEqual(TEXT("Smelted as many as it could hold"), Sim.GetSmelted(), static_cast<uint32>(FFactorySimulation::FurnaceOutputMax));
+		TestEqual(TEXT("The belts are full"), Sim.CountItemsOnBelts(), 2);
+		TestEqual(TEXT("Every ore is somewhere"), Sim.GetMined(), Sim.GetSmelted() + uint32(Oven.Input) + uint32(Sim.CountItemsOnBelts()));
+	}
+
+	{
+		// A miner can feed a furnace directly, and taking the furnace down takes what is in it
+		FFactorySimulation Sim(1);
+		int32 X = 0, Y = 0;
+		if (!TestTrue(TEXT("Built"), BuildLine(Sim, 0, EBuilding::Furnace, X, Y)))
+		{
+			return false;
+		}
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("The miner fed the furnace"), Sim.GetMined(), 1u);
+		TestEqual(TEXT("Which started"), int32(Sim.GetTile(X + 1, Y).Progress), 1);
+		TestEqual(TEXT("Remove"), Sim.Apply(Remove(X + 1, Y)), EFactoryResult::Done);
+		TestEqual(TEXT("Place again"), Sim.Apply(Place(X + 1, Y, Furnace, East)), EFactoryResult::Done);
+		const FTile& Fresh = Sim.GetTile(X + 1, Y);
+		TestEqual(TEXT("Empty"), int32(Fresh.Input) + int32(Fresh.Progress) + int32(Fresh.Output), 0);
 	}
 	return true;
 }
