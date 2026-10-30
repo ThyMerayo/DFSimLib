@@ -64,6 +64,44 @@ namespace DFSim::Tests
 		}
 		return Count;
 	}
+	// Steps the world that many ticks with no commands
+	void StepTicks(FFactorySimulation& Sim, int32 Ticks)
+	{
+		for (int32 Index = 0; Index < Ticks; ++Index)
+		{
+			Sim.Step(nullptr, 0);
+		}
+	}
+
+	// A miner on the first ore tile that has room for Belts belts and a chest after it to the east, all facing east;
+	// the miner's column and row come back. The chest is left out when WithChest is false.
+	bool BuildLine(FFactorySimulation& Sim, int32 Belts, bool bWithChest, int32& OutX, int32& OutY)
+	{
+		for (int32 Y = 0; Y < FFactorySimulation::Height; ++Y)
+		{
+			for (int32 X = 0; X + Belts + 1 < FFactorySimulation::Width; ++X)
+			{
+				if (Sim.GetTile(X, Y).Ore == 0)
+				{
+					continue;
+				}
+				const int32 East = static_cast<int32>(EDirection::East);
+				bool bOk = Sim.Apply(Place(X, Y, static_cast<int32>(EBuilding::Miner), East)) == EFactoryResult::Done;
+				for (int32 Belt = 1; Belt <= Belts; ++Belt)
+				{
+					bOk = Sim.Apply(Place(X + Belt, Y, static_cast<int32>(EBuilding::Belt), East)) == EFactoryResult::Done && bOk;
+				}
+				if (bWithChest)
+				{
+					bOk = Sim.Apply(Place(X + Belts + 1, Y, static_cast<int32>(EBuilding::Chest), East)) == EFactoryResult::Done && bOk;
+				}
+				OutX = X;
+				OutY = Y;
+				return bOk;
+			}
+		}
+		return false;
+	}
 } // namespace DFSim::Tests
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryWorldTest, "DFSim.Core.Factory.World", DFSIM_FACTORY_TEST_FLAGS)
@@ -186,7 +224,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	TArray<uint64> Ignored;
 	TestTrue(TEXT("First half"), RunReplay(Replay, First, Ignored, 0, 350));
 	const FSnapshot Snapshot = FSnapshot::Capture(First, FFactorySimulation::Version);
-	TestEqual(TEXT("Size"), Snapshot.State.Num(), 4 + 8 + 8 + 4 + 4 + 4 + 4 + FFactorySimulation::TileCount * 5);
+	TestEqual(TEXT("Size"), Snapshot.State.Num(), 4 + 8 + 8 + 12 + 8 + 4 + FFactorySimulation::TileCount * 10);
 
 	FFactorySimulation Second(Seed + 9);
 	TestTrue(TEXT("Restores"), Snapshot.Restore(Second, FFactorySimulation::Version));
@@ -226,8 +264,10 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		ExpectRefused(TEXT("A truncated save"), Cut);
 	}
 
-	// Header: tick 4, state 8, inc 8, three counters 12, tile count 4; the tiles follow, five bytes each
-	constexpr int32 TilesAt = 4 + 8 + 8 + 12 + 4;
+	// Header: tick 4, state 8, inc 8, five counters 20, tile count 4; the tiles follow, ten bytes each: terrain, building,
+	// direction, owner 2, item, count 4
+	constexpr int32 TilesAt = 4 + 8 + 8 + 20 + 4;
+	constexpr int32 TileSize = 10;
 	{
 		TArray<uint8> Bad = Good;
 		Bad[4 + 8] = 0; // an even generator increment
@@ -235,7 +275,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = Good;
-		Bad[4 + 8 + 8 + 12] = 31; // a smaller world
+		Bad[4 + 8 + 8 + 20] = 31; // a smaller world
 		ExpectRefused(TEXT("Another size"), Bad);
 	}
 	{
@@ -262,7 +302,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	int32 OreTile = -1;
 	for (int32 Index = 0; Index < FFactorySimulation::TileCount; ++Index)
 	{
-		const bool bOre = EmptyWriter.Bytes[TilesAt + Index * 5] != 0;
+		const bool bOre = EmptyWriter.Bytes[TilesAt + Index * TileSize] != 0;
 		if (!bOre && BareTile < 0)
 		{
 			BareTile = Index;
@@ -274,25 +314,188 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * 5 + 2] = 1; // a direction with nothing to face
+		Bad[TilesAt + BareTile * TileSize + 2] = 1; // a direction with nothing to face
 		ExpectRefused(TEXT("A direction on an empty tile"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * 5 + 3] = 1; // an owner of nothing
+		Bad[TilesAt + BareTile * TileSize + 3] = 1; // an owner of nothing
 		ExpectRefused(TEXT("An owner of an empty tile"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * 5 + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with no ore
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with no ore
 		ExpectRefused(TEXT("A miner on bare ground"), Bad);
 	}
 	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 5] = 1; // an item with nothing to carry it
+		ExpectRefused(TEXT("An item on bare ground"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
+		Bad[TilesAt + BareTile * TileSize + 5] = static_cast<uint8>(EItem::Count); // an item that does not exist
+		ExpectRefused(TEXT("An unknown item"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
+		Bad[TilesAt + BareTile * TileSize + 6] = 1; // a stock on a belt
+		ExpectRefused(TEXT("A count outside a chest"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Chest);
+		Bad[TilesAt + BareTile * TileSize + 9] = 0xff; // more than a chest holds
+		ExpectRefused(TEXT("An overfull chest"), Bad);
+	}
+	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		Fine[TilesAt + OreTile * 5 + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with ore
+		Fine[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
+		Fine[TilesAt + BareTile * TileSize + 5] = static_cast<uint8>(EItem::Ore);
+		FFactorySimulation Victim(Seed + 1);
+		FByteReader Reader(Fine);
+		TestTrue(TEXT("An item on a belt"), Victim.Load(Reader));
+	}
+	{
+		TArray<uint8> Fine = EmptyWriter.Bytes;
+		Fine[TilesAt + OreTile * TileSize + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with ore
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A miner on ore"), Victim.Load(Reader));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFlowTest, "DFSim.Core.Factory.Flow", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	const int32 Belt = static_cast<int32>(EBuilding::Belt);
+	const int32 Chest = static_cast<int32>(EBuilding::Chest);
+	const int32 East = static_cast<int32>(EDirection::East);
+	const int32 North = static_cast<int32>(EDirection::North);
+
+	{
+		// Miner, three belts, chest: the first ore is put out in tick 0, hops every fourth tick and arrives in tick 12
+		FFactorySimulation Sim(1);
+		int32 X = 0, Y = 0;
+		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, true, X, Y)))
+		{
+			return false;
+		}
+		StepTicks(Sim, 12);
+		TestEqual(TEXT("Mined the first"), Sim.GetMined(), 1u);
+		TestEqual(TEXT("Not there yet"), Sim.GetDelivered(), 0u);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("Delivered in tick 12"), Sim.GetDelivered(), 1u);
+		TestEqual(TEXT("Into the chest"), Sim.GetTile(X + 4, Y).Count, 1u);
+
+		// Ore is put out at 0, 16, ..., 160 and takes 12 ticks: ten have arrived, the last is on its way
+		StepTicks(Sim, 161 - 13);
+		TestEqual(TEXT("Mined"), Sim.GetMined(), 11u);
+		TestEqual(TEXT("Delivered"), Sim.GetDelivered(), 10u);
+		TestEqual(TEXT("On the belts"), Sim.CountItemsOnBelts(), 1);
+		TestEqual(TEXT("Nothing is lost"), Sim.GetMined(), Sim.GetDelivered() + static_cast<uint32>(Sim.CountItemsOnBelts()));
+	}
+
+	{
+		// A belt that leads nowhere backs up to the miner, which then waits
+		FFactorySimulation Sim(1);
+		int32 X = 0, Y = 0;
+		if (!TestTrue(TEXT("Built the line"), BuildLine(Sim, 3, false, X, Y)))
+		{
+			return false;
+		}
+		StepTicks(Sim, 400);
+		TestEqual(TEXT("Every belt is full"), Sim.CountItemsOnBelts(), 3);
+		TestEqual(TEXT("And the miner stopped at that"), Sim.GetMined(), 3u);
+		TestEqual(TEXT("Nothing arrived"), Sim.GetDelivered(), 0u);
+		TestEqual(TEXT("The item at the head is still there"), int32(Sim.GetTile(X + 3, Y).Item), int32(EItem::Ore));
+	}
+
+	{
+		// A full line does not shift as one: the head leaves in the first move and the gap moves back one belt a move
+		FFactorySimulation Sim(1);
+		const int32 Row = 10;
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			TestEqual(TEXT("Belt"), Sim.Apply(Place(5 + Index, Row, Belt, East)), EFactoryResult::Done);
+			TestTrue(TEXT("Loaded"), Sim.Inject(5 + Index, Row, EItem::Ore));
+		}
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(8, Row, Chest, East)), EFactoryResult::Done);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("The head left"), Sim.GetDelivered(), 1u);
+		TestEqual(TEXT("The others stayed"), Sim.CountItemsOnBelts(), 2);
+		TestEqual(TEXT("Second belt still full"), int32(Sim.GetTile(6, Row).Item), 1);
+		TestEqual(TEXT("Head belt empty"), int32(Sim.GetTile(7, Row).Item), 0);
+		StepTicks(Sim, 4);
+		TestEqual(TEXT("The second moved up"), int32(Sim.GetTile(7, Row).Item), 1);
+		TestEqual(TEXT("The gap moved back"), int32(Sim.GetTile(6, Row).Item), 0);
+		TestEqual(TEXT("The last waited"), int32(Sim.GetTile(5, Row).Item), 1);
+	}
+
+	{
+		// Two belts face the same free belt: the one with the lower index goes first, the other follows later
+		FFactorySimulation Sim(1);
+		const int32 Row = 10;
+		const int32 Column = 10;
+		TestEqual(TEXT("Target"), Sim.Apply(Place(Column, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(Column + 1, Row, Chest, East)), EFactoryResult::Done);
+		TestEqual(TEXT("From the west"), Sim.Apply(Place(Column - 1, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("From the south"), Sim.Apply(Place(Column, Row + 1, Belt, North)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, EItem::Ore));
+		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, EItem::Ore));
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("The west one went"), int32(Sim.GetTile(Column - 1, Row).Item), 0);
+		TestEqual(TEXT("The south one waits"), int32(Sim.GetTile(Column, Row + 1).Item), 1);
+		TestEqual(TEXT("On the target"), int32(Sim.GetTile(Column, Row).Item), 1);
+		StepTicks(Sim, 4);
+		TestEqual(TEXT("The target emptied into the chest"), Sim.GetDelivered(), 1u);
+		TestEqual(TEXT("It was not free in time for the south one"), int32(Sim.GetTile(Column, Row + 1).Item), 1);
+		StepTicks(Sim, 4);
+		TestEqual(TEXT("Now it went"), int32(Sim.GetTile(Column, Row).Item), 1);
+		StepTicks(Sim, 4);
+		TestEqual(TEXT("Both arrived"), Sim.GetDelivered(), 2u);
+	}
+
+	{
+		// Taking a belt down takes its item, and a new belt there starts empty
+		FFactorySimulation Sim(1);
+		TestEqual(TEXT("Belt"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, EItem::Ore));
+		TestFalse(TEXT("Not twice"), Sim.Inject(3, 3, EItem::Ore));
+		TestFalse(TEXT("Not on nothing"), Sim.Inject(4, 4, EItem::Ore));
+		TestEqual(TEXT("Remove"), Sim.Apply(Remove(3, 3)), EFactoryResult::Done);
+		TestEqual(TEXT("Belt again"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Empty"), int32(Sim.GetTile(3, 3).Item), 0);
+	}
+
+	{
+		// A chest that is full takes no more, so the belt in front of it backs up
+		FFactorySimulation Sim(1);
+		TestEqual(TEXT("Belt"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(4, 3, Chest, East)), EFactoryResult::Done);
+		FByteWriter Writer;
+		Sim.Save(Writer);
+		// The chest's count is the last four bytes of its tile; fill it to the limit
+		const int32 ChestAt = 4 + 8 + 8 + 20 + 4 + FFactorySimulation::IndexOf(4, 3) * 10 + 6;
+		TArray<uint8> Bytes = Writer.Bytes;
+		const uint32 Max = FFactorySimulation::MaxStored;
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			Bytes[ChestAt + Index] = static_cast<uint8>(Max >> (8 * Index));
+		}
+		FByteReader Reader(Bytes);
+		TestTrue(TEXT("A full chest loads"), Sim.Load(Reader));
+		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, EItem::Ore));
+		StepTicks(Sim, 20);
+		TestEqual(TEXT("Nothing went in"), Sim.GetDelivered(), 0u);
+		TestEqual(TEXT("The item waits"), int32(Sim.GetTile(3, 3).Item), 1);
 	}
 	return true;
 }
