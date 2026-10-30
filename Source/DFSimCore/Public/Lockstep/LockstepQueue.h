@@ -36,8 +36,10 @@ namespace DFSim
 	class FLockstepQueue
 	{
 	public:
-		// Window is how many ticks ahead of the next one the queue accepts input for, which bounds its memory
-		FLockstepQueue(uint16 InPlayerCount, uint32 InInputDelay, uint32 InWindow = 128)
+		// Window is how many ticks ahead of the next one the queue accepts input for, which bounds its memory.
+		// InitialTick is the tick the simulation is at when the queue starts: zero for a new game, the tick of the
+		// snapshot for a player who joins late, who gets the packets from that tick on from the host.
+		FLockstepQueue(uint16 InPlayerCount, uint32 InInputDelay, uint32 InWindow = 128, uint32 InitialTick = 0)
 			: PlayerCount(InPlayerCount)
 			, InputDelay(InInputDelay)
 			, Window(InWindow > InInputDelay ? InWindow : InInputDelay + 1)
@@ -48,7 +50,8 @@ namespace DFSim
 			{
 				Slots.Add(FSlot());
 			}
-			for (uint32 Tick = 0; Tick < InputDelay; ++Tick)
+			Next = InitialTick;
+			for (uint32 Tick = InitialTick; Tick < InputDelay; ++Tick)
 			{
 				for (uint16 Player = 0; Player < PlayerCount; ++Player)
 				{

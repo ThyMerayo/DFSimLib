@@ -39,6 +39,14 @@ namespace DFSim
 		uint64 Seed = 0;
 	};
 
+	// Where a player who joins a game in progress starts: the tick of the snapshot the simulation was restored from, and
+	// the first tick this player has to send input for, which is the one after the last the host sent for the empty seat
+	struct FLateJoin
+	{
+		uint32 Tick = 0;
+		uint32 NextIssue = 0;
+	};
+
 	enum class EReceiveResult : uint8
 	{
 		Accepted,
@@ -65,6 +73,9 @@ namespace DFSim
 	// It sends one input message per tick, as the queue requires, and a checksum every ChecksumInterval ticks. When
 	// the peers' checksums disagree it stops simulating, since going on from a diverged state is pointless, and keeps
 	// the state, the replay and the desync report for diagnosis.
+	//
+	// A player who joins late starts from a snapshot with the second constructor; such a client has no replay from
+	// tick zero (the host's is the record of the game), so GetReplay stays empty.
 	class FLockstepClient
 	{
 	public:
@@ -78,6 +89,19 @@ namespace DFSim
 			, Recorder(InConfig.SimVersion, InConfig.Seed, InConfig.ChecksumInterval)
 			, Clock(InConfig.TickRate, InConfig.MaxCatchUp)
 			, NextIssue(InConfig.InputDelay)
+		{
+		}
+
+		// The simulation must already be restored to Start.Tick
+		FLockstepClient(const FLockstepConfig& InConfig, ISimulation& InSim, const FLateJoin& Start)
+			: Config(InConfig)
+			, Sim(InSim)
+			, Queue(InConfig.PlayerCount, InConfig.InputDelay, 128, Start.Tick)
+			, Detector(InConfig.PlayerCount, InConfig.ChecksumInterval, InConfig.InputDelay / (InConfig.ChecksumInterval > 0 ? InConfig.ChecksumInterval : 1) + 64, Start.Tick)
+			, Recorder(InConfig.SimVersion, InConfig.Seed, InConfig.ChecksumInterval)
+			, Clock(InConfig.TickRate, InConfig.MaxCatchUp)
+			, NextIssue(Start.NextIssue)
+			, bRecording(false)
 		{
 		}
 
@@ -185,6 +209,12 @@ namespace DFSim
 		// The number of ticks run so far
 		[[nodiscard]] uint32 GetTick() const { return Queue.NextTick(); }
 
+		// The first tick this client has not sent its input for yet
+		[[nodiscard]] uint32 GetNextIssue() const { return NextIssue; }
+
+		// Whether nobody plays that player at the moment, so the checksums wait for the others only; see FDesyncDetector
+		void SetPlayerActive(uint16 Player, bool bActive) { Detector.SetActive(Player, bActive); }
+
 		[[nodiscard]] const FLockstepConfig& GetConfig() const { return Config; }
 		[[nodiscard]] const FTickClock& GetClock() const { return Clock; }
 		[[nodiscard]] const FDesyncDetector& GetDesyncDetector() const { return Detector; }
@@ -233,18 +263,25 @@ namespace DFSim
 			(void)bPopped;
 
 			Sim.Step(Commands.GetData(), Commands.Num());
-			Recorder.RecordTick(Commands.GetData(), Commands.Num());
-			if (!Recorder.ChecksumDue())
+			if (bRecording)
+			{
+				Recorder.RecordTick(Commands.GetData(), Commands.Num());
+			}
+			const uint32 TickCount = Queue.NextTick();
+			if (TickCount % (Config.ChecksumInterval > 0 ? Config.ChecksumInterval : 1) != 0)
 			{
 				return;
 			}
 
 			const uint64 Hash = Sim.Hash();
-			Recorder.RecordChecksum(Hash);
+			if (bRecording)
+			{
+				Recorder.RecordChecksum(Hash);
+			}
 
 			FChecksumMessage Message;
 			Message.Player = Config.LocalPlayer;
-			Message.TickCount = Recorder.GetReplay().TickCount;
+			Message.TickCount = TickCount;
 			Message.Hash = Hash;
 			(void)Detector.Submit(Message.Player, Message.TickCount, Message.Hash);
 
@@ -263,6 +300,9 @@ namespace DFSim
 
 		// The next tick this client still has to send its own input for
 		uint32 NextIssue;
+
+		// Late joiners do not record: they lack the game before their snapshot
+		bool bRecording = true;
 
 		// Local commands not sent yet, from PendingHead on
 		TArray<FCommand> Pending;

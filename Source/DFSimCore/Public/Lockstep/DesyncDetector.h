@@ -87,12 +87,19 @@ namespace DFSim
 	class FDesyncDetector
 	{
 	public:
-		// Window is how many checkpoints ahead of the next undecided one the detector accepts
-		FDesyncDetector(uint16 InPlayerCount, uint32 InChecksumInterval, uint32 InWindow = 64)
+		// Window is how many checkpoints ahead of the next undecided one the detector accepts. StartTick is the tick
+		// the simulation is at when the detector starts: zero for a new game, the tick of the snapshot for a player who
+		// joins late, who has nothing to compare before it.
+		FDesyncDetector(uint16 InPlayerCount, uint32 InChecksumInterval, uint32 InWindow = 64, uint32 StartTick = 0)
 			: PlayerCount(InPlayerCount)
 			, Interval(InChecksumInterval > 0 ? InChecksumInterval : 1)
 			, Window(InWindow > 0 ? InWindow : 1)
 		{
+			Next = StartTick / Interval;
+			for (uint16 Player = 0; Player < PlayerCount; ++Player)
+			{
+				Active.Add(1);
+			}
 			Slots.Reserve(static_cast<int32>(Window));
 			for (uint32 Index = 0; Index < Window; ++Index)
 			{
@@ -143,6 +150,18 @@ namespace DFSim
 			return EChecksumResult::Accepted;
 		}
 
+		// Whether a player counts: a checkpoint is decided when the hashes of all active players are in. A player
+		// nobody plays at the moment, one who left or has not joined yet, is not waited for; all are active at first.
+		// Their hashes are still compared when they do arrive.
+		void SetActive(uint16 Player, bool bActive)
+		{
+			if (Player < PlayerCount && (Active[Player] != 0) != bActive)
+			{
+				Active[Player] = bActive ? 1 : 0;
+				Judge();
+			}
+		}
+
 		[[nodiscard]] bool HasDesync() const { return bDesync; }
 
 		// Valid when HasDesync is true
@@ -171,7 +190,7 @@ namespace DFSim
 					bDesync = true;
 					return;
 				}
-				if (Slot.Count < static_cast<int32>(PlayerCount))
+				if (!IsComplete(Slot))
 				{
 					return;
 				}
@@ -182,6 +201,24 @@ namespace DFSim
 				Slot.Count = 0;
 				++Next;
 			}
+		}
+
+		// The hashes of every active player are in, and there is somebody to compare
+		[[nodiscard]] bool IsComplete(const FSlot& Slot) const
+		{
+			bool bAnyActive = false;
+			for (uint16 Player = 0; Player < PlayerCount; ++Player)
+			{
+				if (Active[Player] != 0)
+				{
+					bAnyActive = true;
+					if (Slot.Present[Player] == 0)
+					{
+						return false;
+					}
+				}
+			}
+			return bAnyActive;
 		}
 
 		[[nodiscard]] bool HasMismatch(const FSlot& Slot) const
@@ -267,6 +304,7 @@ namespace DFSim
 		uint32 Next = 0;
 		bool bDesync = false;
 		FDesyncReport Report;
+		TArray<uint8> Active;
 		TArray<FSlot> Slots;
 	};
 } // namespace DFSim
