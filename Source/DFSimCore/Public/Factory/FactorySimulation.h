@@ -37,6 +37,7 @@ namespace DFSim
 	{
 		None = 0,
 		Ore,
+		Plate,
 		Count
 	};
 
@@ -79,29 +80,38 @@ namespace DFSim
 		// On a belt: the item it carries, if any (one at a time)
 		uint8 Item = 0;
 
-		// In a chest: how many items it holds
+		// In a chest: how many ore and how many plates it holds
 		uint32 Count = 0;
+		uint32 Plates = 0;
+
+		// In a furnace: the ore waiting, how far along the batch being smelted is (zero: none) and the plates waiting
+		// to go out
+		uint8 Input = 0;
+		uint8 Progress = 0;
+		uint8 Output = 0;
 	};
 
 	// The factory on a tile grid. Everything is integers: tiles are addressed by column and row, never by position, so
 	// there is nothing to round. This holds the world, the rules of building and how items move; what the machines
 	// make out of them comes on top.
 	//
-	// A tick first carries out the commands, then moves the items, then lets the miners produce:
+	// A tick first carries out the commands, then moves the items, lets the miners produce and the furnaces smelt:
 	//  - Every MoveInterval ticks each belt hands its item to the tile it faces: a belt that holds nothing, or a chest
 	//    with room. Whether a belt is free is judged on how the tiles stood when the move began, so a full line does
 	//    not shift as one: only the item at its head leaves and the gap travels back along the belt. When several belts
 	//    face the same free belt the one with the lowest index wins and the others wait.
-	//  - Every MineInterval ticks each miner puts one ore on the tile it faces, if that is a belt that holds nothing or
-	//    a chest with room; otherwise it skips that turn.
-	// A chest takes any item and counts it; nothing leaves it yet.
+	//  - Every MineInterval ticks each miner puts one ore on the tile it faces, if that is a belt that holds nothing, a
+	//    chest with room or a furnace that is not full; otherwise it skips that turn.
+	//  - A furnace takes ore only. It starts a batch when it has ore and room for the plate, turns one ore into one
+	//    plate in SmeltTicks ticks and, with the belts' moves, passes plates on to the tile it faces like a belt does.
+	// A chest takes any item and counts each kind; nothing leaves it yet.
 	//
 	// The ore is laid out from the seed when the world is made. Change the layout, the rules or the saved format and
 	// Version goes up, since replays and snapshots from before no longer mean the same.
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 2;
+		static constexpr uint32 Version = 3;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -116,6 +126,11 @@ namespace DFSim
 
 		// A chest holds this many items and then takes no more
 		static constexpr uint32 MaxStored = 1000000;
+
+		// The furnace: ticks to smelt one ore, and how much ore and how many plates it holds
+		static constexpr uint8 SmeltTicks = 32;
+		static constexpr uint8 FurnaceInputMax = 4;
+		static constexpr uint8 FurnaceOutputMax = 4;
 
 		explicit FFactorySimulation(uint64 Seed)
 		{
@@ -157,6 +172,9 @@ namespace DFSim
 		// How many items the miners have put out and how many the chests have taken in so far
 		[[nodiscard]] uint32 GetMined() const { return Mined; }
 		[[nodiscard]] uint32 GetDelivered() const { return Delivered; }
+
+		// How many plates the furnaces have made so far
+		[[nodiscard]] uint32 GetSmelted() const { return Smelted; }
 
 		// How many items are on belts now
 		[[nodiscard]] int32 CountItemsOnBelts() const
@@ -228,6 +246,7 @@ namespace DFSim
 			{
 				Mine();
 			}
+			Smelt();
 			++Tick;
 		}
 
@@ -242,6 +261,7 @@ namespace DFSim
 			Hasher.AddU32(Refused);
 			Hasher.AddU32(Mined);
 			Hasher.AddU32(Delivered);
+			Hasher.AddU32(Smelted);
 			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 			{
 				Hasher.AddU8(Tiles[Index].Ore);
@@ -250,6 +270,10 @@ namespace DFSim
 				Hasher.AddU16(Tiles[Index].Owner);
 				Hasher.AddU8(Tiles[Index].Item);
 				Hasher.AddU32(Tiles[Index].Count);
+				Hasher.AddU32(Tiles[Index].Plates);
+				Hasher.AddU8(Tiles[Index].Input);
+				Hasher.AddU8(Tiles[Index].Progress);
+				Hasher.AddU8(Tiles[Index].Output);
 			}
 			return Hasher.Finish();
 		}
@@ -266,6 +290,7 @@ namespace DFSim
 			Out.WriteU32(Refused);
 			Out.WriteU32(Mined);
 			Out.WriteU32(Delivered);
+			Out.WriteU32(Smelted);
 			Out.WriteU32(static_cast<uint32>(Tiles.Num()));
 			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 			{
@@ -275,6 +300,10 @@ namespace DFSim
 				Out.WriteU16(Tiles[Index].Owner);
 				Out.WriteU8(Tiles[Index].Item);
 				Out.WriteU32(Tiles[Index].Count);
+				Out.WriteU32(Tiles[Index].Plates);
+				Out.WriteU8(Tiles[Index].Input);
+				Out.WriteU8(Tiles[Index].Progress);
+				Out.WriteU8(Tiles[Index].Output);
 			}
 		}
 
@@ -288,6 +317,7 @@ namespace DFSim
 			const uint32 LoadedRefused = In.ReadU32();
 			const uint32 LoadedMined = In.ReadU32();
 			const uint32 LoadedDelivered = In.ReadU32();
+			const uint32 LoadedSmelted = In.ReadU32();
 			const uint32 Count = In.ReadU32();
 			// The increment of a generator is always odd, and the world has a fixed size
 			if (In.bFailed || (LoadedInc & 1) == 0 || Count != static_cast<uint32>(TileCount))
@@ -305,6 +335,10 @@ namespace DFSim
 				Tile.Owner = In.ReadU16();
 				Tile.Item = In.ReadU8();
 				Tile.Count = In.ReadU32();
+				Tile.Plates = In.ReadU32();
+				Tile.Input = In.ReadU8();
+				Tile.Progress = In.ReadU8();
+				Tile.Output = In.ReadU8();
 				if (In.bFailed || !IsConsistent(Tile))
 				{
 					return false;
@@ -319,20 +353,38 @@ namespace DFSim
 			Refused = LoadedRefused;
 			Mined = LoadedMined;
 			Delivered = LoadedDelivered;
+			Smelted = LoadedSmelted;
 			Tiles = LoadedTiles;
 			return true;
 		}
 
 	private:
-		// What a saved tile may hold: known values only, a miner only on ore, an item only on a belt and a count only in
-		// a chest, and an empty tile with nothing but its terrain, so that one state has exactly one set of bytes
+		// What a saved tile may hold: known values only, a miner only on ore, an item only on a belt, stock only in a
+		// chest, ore, progress and plates only in a furnace and no more than it can hold, and an empty tile with nothing
+		// but its terrain, so that one state has exactly one set of bytes
 		[[nodiscard]] static bool IsConsistent(const FTile& Tile)
 		{
 			if (Tile.Ore > 1 || Tile.Building >= static_cast<uint8>(EBuilding::Count) || Tile.Direction >= static_cast<uint8>(EDirection::Count) || Tile.Item >= static_cast<uint8>(EItem::Count))
 			{
 				return false;
 			}
-			if ((Tile.Item != 0 && Tile.Building != static_cast<uint8>(EBuilding::Belt)) || (Tile.Count != 0 && Tile.Building != static_cast<uint8>(EBuilding::Chest)) || Tile.Count > MaxStored)
+			if (Tile.Item != 0 && Tile.Building != static_cast<uint8>(EBuilding::Belt))
+			{
+				return false;
+			}
+			if ((Tile.Count != 0 || Tile.Plates != 0) && Tile.Building != static_cast<uint8>(EBuilding::Chest))
+			{
+				return false;
+			}
+			if (Tile.Count > MaxStored || Tile.Plates > MaxStored)
+			{
+				return false;
+			}
+			if ((Tile.Input != 0 || Tile.Progress != 0 || Tile.Output != 0) && Tile.Building != static_cast<uint8>(EBuilding::Furnace))
+			{
+				return false;
+			}
+			if (Tile.Input > FurnaceInputMax || Tile.Progress >= SmeltTicks || Tile.Output > FurnaceOutputMax)
 			{
 				return false;
 			}
@@ -390,6 +442,10 @@ namespace DFSim
 			Tile.Owner = 0;
 			Tile.Item = 0;
 			Tile.Count = 0;
+			Tile.Plates = 0;
+			Tile.Input = 0;
+			Tile.Progress = 0;
+			Tile.Output = 0;
 			++Removed;
 			return EFactoryResult::Done;
 		}
@@ -414,20 +470,44 @@ namespace DFSim
 
 		[[nodiscard]] bool IsBelt(int32 Index) const { return Tiles[Index].Building == static_cast<uint8>(EBuilding::Belt); }
 
-		[[nodiscard]] bool IsChestWithRoom(int32 Index) const { return Tiles[Index].Building == static_cast<uint8>(EBuilding::Chest) && Tiles[Index].Count < MaxStored; }
-
-		void Deposit(int32 Chest)
+		// Whether a chest or a furnace at Target takes this item now; belts are judged apart, as the moves are collected
+		[[nodiscard]] bool TakesNow(int32 Target, uint8 Item) const
 		{
-			++Tiles[Chest].Count;
+			const FTile& Tile = Tiles[Target];
+			if (Tile.Building == static_cast<uint8>(EBuilding::Chest))
+			{
+				return (Item == static_cast<uint8>(EItem::Ore) ? Tile.Count : Tile.Plates) < MaxStored;
+			}
+			return Tile.Building == static_cast<uint8>(EBuilding::Furnace) && Item == static_cast<uint8>(EItem::Ore) && Tile.Input < FurnaceInputMax;
+		}
+
+		// Hands the item to the chest or furnace at Target, which must take it
+		void Give(int32 Target, uint8 Item)
+		{
+			FTile& Tile = Tiles[Target];
+			if (Tile.Building == static_cast<uint8>(EBuilding::Furnace))
+			{
+				++Tile.Input;
+				return;
+			}
+			if (Item == static_cast<uint8>(EItem::Ore))
+			{
+				++Tile.Count;
+			}
+			else
+			{
+				++Tile.Plates;
+			}
 			++Delivered;
 		}
 
 		void MoveItems()
 		{
 			// A belt is free when it holds nothing as the move begins, so the moves onto belts are collected first and
-			// made after, the sources being cleared with them. A chest has no such question and fills at once.
+			// made after, the sources being cleared with them. A chest or furnace has no such question and fills at once.
 			TArray<int32> Sources;
 			TArray<int32> Targets;
+			TArray<uint8> Items;
 			TArray<uint8> Claimed;
 			Claimed.Reserve(TileCount);
 			for (int32 Index = 0; Index < TileCount; ++Index)
@@ -436,11 +516,21 @@ namespace DFSim
 			}
 			for (int32 Index = 0; Index < TileCount; ++Index)
 			{
-				if (!IsBelt(Index) || Tiles[Index].Item == 0)
+				const FTile& Source = Tiles[Index];
+				uint8 Item = 0;
+				if (Source.Building == static_cast<uint8>(EBuilding::Belt))
+				{
+					Item = Source.Item;
+				}
+				else if (Source.Building == static_cast<uint8>(EBuilding::Furnace) && Source.Output > 0)
+				{
+					Item = static_cast<uint8>(EItem::Plate);
+				}
+				if (Item == 0)
 				{
 					continue;
 				}
-				const int32 Target = Ahead(Index, Tiles[Index].Direction);
+				const int32 Target = Ahead(Index, Source.Direction);
 				if (Target < 0)
 				{
 					continue;
@@ -450,26 +540,37 @@ namespace DFSim
 					Claimed[Target] = 1;
 					Sources.Add(Index);
 					Targets.Add(Target);
+					Items.Add(Item);
 				}
-				else if (IsChestWithRoom(Target))
+				else if (TakesNow(Target, Item))
 				{
-					Deposit(Target);
+					Give(Target, Item);
 					Sources.Add(Index);
 					Targets.Add(-1);
+					Items.Add(Item);
 				}
 			}
 			for (int32 Move = 0; Move < Sources.Num(); ++Move)
 			{
 				if (Targets[Move] >= 0)
 				{
-					Tiles[Targets[Move]].Item = Tiles[Sources[Move]].Item;
+					Tiles[Targets[Move]].Item = Items[Move];
 				}
-				Tiles[Sources[Move]].Item = 0;
+				FTile& From = Tiles[Sources[Move]];
+				if (From.Building == static_cast<uint8>(EBuilding::Belt))
+				{
+					From.Item = 0;
+				}
+				else
+				{
+					--From.Output;
+				}
 			}
 		}
 
 		void Mine()
 		{
+			const uint8 Ore = static_cast<uint8>(EItem::Ore);
 			for (int32 Index = 0; Index < TileCount; ++Index)
 			{
 				if (Tiles[Index].Building != static_cast<uint8>(EBuilding::Miner))
@@ -483,13 +584,41 @@ namespace DFSim
 				}
 				if (IsBelt(Target) && Tiles[Target].Item == 0)
 				{
-					Tiles[Target].Item = static_cast<uint8>(EItem::Ore);
+					Tiles[Target].Item = Ore;
 					++Mined;
 				}
-				else if (IsChestWithRoom(Target))
+				else if (TakesNow(Target, Ore))
 				{
-					Deposit(Target);
+					Give(Target, Ore);
 					++Mined;
+				}
+			}
+		}
+
+		void Smelt()
+		{
+			for (int32 Index = 0; Index < TileCount; ++Index)
+			{
+				FTile& Tile = Tiles[Index];
+				if (Tile.Building != static_cast<uint8>(EBuilding::Furnace))
+				{
+					continue;
+				}
+				if (Tile.Progress > 0)
+				{
+					++Tile.Progress;
+					if (Tile.Progress >= SmeltTicks)
+					{
+						Tile.Progress = 0;
+						++Tile.Output;
+						++Smelted;
+					}
+				}
+				// A batch starts when there is ore and room for its plate
+				if (Tile.Progress == 0 && Tile.Input > 0 && Tile.Output < FurnaceOutputMax)
+				{
+					--Tile.Input;
+					Tile.Progress = 1;
 				}
 			}
 		}
@@ -502,5 +631,6 @@ namespace DFSim
 		uint32 Refused = 0;
 		uint32 Mined = 0;
 		uint32 Delivered = 0;
+		uint32 Smelted = 0;
 	};
 } // namespace DFSim
