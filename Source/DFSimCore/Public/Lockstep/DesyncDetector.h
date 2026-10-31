@@ -99,6 +99,7 @@ namespace DFSim
 			for (uint16 Player = 0; Player < PlayerCount; ++Player)
 			{
 				Active.Add(1);
+				ActiveFrom.Add(0);
 			}
 			Slots.Reserve(static_cast<int32>(Window));
 			for (uint32 Index = 0; Index < Window; ++Index)
@@ -153,11 +154,15 @@ namespace DFSim
 		// Whether a player counts: a checkpoint is decided when the hashes of all active players are in. A player
 		// nobody plays at the moment, one who left or has not joined yet, is not waited for; all are active at first.
 		// Their hashes are still compared when they do arrive.
-		void SetActive(uint16 Player, bool bActive)
+		//
+		// A player who takes a seat in a game in progress starts at the tick of the snapshot they were given, FromTick,
+		// and has no hash for the checkpoints before it: those, even if still undecided here, do not wait for them.
+		void SetActive(uint16 Player, bool bActive, uint32 FromTick = 0)
 		{
-			if (Player < PlayerCount && (Active[Player] != 0) != bActive)
+			if (Player < PlayerCount && ((Active[Player] != 0) != bActive || (bActive && ActiveFrom[Player] != FromTick / Interval)))
 			{
 				Active[Player] = bActive ? 1 : 0;
+				ActiveFrom[Player] = bActive ? FromTick / Interval : 0;
 				Judge();
 			}
 		}
@@ -209,7 +214,8 @@ namespace DFSim
 			bool bAnyActive = false;
 			for (uint16 Player = 0; Player < PlayerCount; ++Player)
 			{
-				if (Active[Player] != 0)
+				// Next is the checkpoint being decided
+				if (Active[Player] != 0 && ActiveFrom[Player] <= Next)
 				{
 					bAnyActive = true;
 					if (Slot.Present[Player] == 0)
@@ -305,6 +311,9 @@ namespace DFSim
 		bool bDesync = false;
 		FDesyncReport Report;
 		TArray<uint8> Active;
+
+		// The first checkpoint each active player has a hash for
+		TArray<uint32> ActiveFrom;
 		TArray<FSlot> Slots;
 	};
 } // namespace DFSim
