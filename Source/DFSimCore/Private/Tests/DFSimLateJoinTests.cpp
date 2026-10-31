@@ -74,6 +74,26 @@ bool FDFSimLateStartTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Decided when it left"), Detector.VerifiedTick(), 30u);
 	}
 
+	// A seat taken from a later tick is not waited for before it: a checkpoint still in flight when the player joins never gets their hash
+	{
+		FDesyncDetector Detector(3, 10);
+		Detector.SetActive(2, false);
+		(void)Detector.Submit(0, 10, 5);
+		Detector.SetActive(2, true, 25);
+		TestEqual(TEXT("Still waiting for the other player"), Detector.VerifiedTick(), 0u);
+		(void)Detector.Submit(1, 10, 5);
+		TestEqual(TEXT("The checkpoint from before they joined does not wait for them"), Detector.VerifiedTick(), 10u);
+		(void)Detector.Submit(0, 20, 6);
+		(void)Detector.Submit(1, 20, 6);
+		TestEqual(TEXT("Nor does the one after it"), Detector.VerifiedTick(), 20u);
+		(void)Detector.Submit(0, 30, 7);
+		(void)Detector.Submit(1, 30, 7);
+		TestEqual(TEXT("The first they play from waits for them"), Detector.VerifiedTick(), 20u);
+		(void)Detector.Submit(2, 30, 7);
+		TestEqual(TEXT("And is decided with their hash"), Detector.VerifiedTick(), 30u);
+		TestFalse(TEXT("No desync"), Detector.HasDesync());
+	}
+
 	// A hash from an empty seat that arrives is still compared
 	{
 		FDesyncDetector Detector(3, 10);

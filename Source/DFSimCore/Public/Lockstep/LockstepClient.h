@@ -213,7 +213,7 @@ namespace DFSim
 		[[nodiscard]] uint32 GetNextIssue() const { return NextIssue; }
 
 		// Whether nobody plays that player at the moment, so the checksums wait for the others only; see FDesyncDetector
-		void SetPlayerActive(uint16 Player, bool bActive) { Detector.SetActive(Player, bActive); }
+		void SetPlayerActive(uint16 Player, bool bActive, uint32 FromTick = 0) { Detector.SetActive(Player, bActive, FromTick); }
 
 		[[nodiscard]] const FLockstepConfig& GetConfig() const { return Config; }
 		[[nodiscard]] const FTickClock& GetClock() const { return Clock; }
