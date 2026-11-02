@@ -162,6 +162,29 @@ bool FDFSimIncrementalHashTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Each of the 64 items once"), bEach);
 		TestEqual(TEXT("Sum of the hashes"), One.GetSum(), uint64(63 * 64 / 2));
 	}
+
+	// Items added at the end are marked, so the next refresh hashes them, across the end of a word of marks and from an empty set
+	{
+		FValues Grown(0);
+		FIncrementalHash GrownHash;
+		GrownHash.Reset(0);
+		auto HashGrown = [&](int32 Index) { return FValues::HashOf(Index, Grown.Values[Index]); };
+		TestEqual(TEXT("Nothing to hash"), GrownHash.Refresh(HashGrown), uint64(0));
+		for (const int32 Target : { 1, 10, 64, 65, 200 })
+		{
+			Grown.Values.SetNumZeroed(Target);
+			GrownHash.Grow(Target);
+			TestEqual(TEXT("Items"), GrownHash.NumItems(), Target);
+			TestEqual(TEXT("Words"), GrownHash.NumWords(), (Target + 63) / 64);
+			Grown.Values[Target - 1] = 5;
+			GrownHash.MarkDirty(Target - 1);
+			if (GrownHash.Refresh(HashGrown) != Grown.FromScratch())
+			{
+				AddError(FString::Printf(TEXT("Grown to %d: the sum is wrong"), Target));
+				return false;
+			}
+		}
+	}
 	return true;
 }
 
