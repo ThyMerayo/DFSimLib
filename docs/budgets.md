@@ -47,11 +47,44 @@ The tick rate may be as low as 4 a second (decided: it can be low, but a world o
 
 - **Tick rate 4 a second, 250 ms per tick, and all 1,000,000 structures may be active.** A tick with everything active costs 22 ms on the E-core and 55 ms when the memory is busy, so the work fits in a quarter of the tick even on the busy machine, which leaves the rest for commands, the game and the network. (At 30 a second it did not: a tick is 33 ms, and 8 ms would have allowed 100,000 to 330,000 active.) Rendering interpolates, so the frame rate does not depend on this.
 - **A target of 100 ms of simulation per tick on the slowest peer** (40% of the tick); a world that is not full has a large margin. The Switch 2, if it stays, could be two to three times slower than the E-core: that would be 66 ms for the full world on the E-core rows and 100 ms or more busy, which is at the line, so it is the platform that decides whether the margin is enough.
-- **Hash the structures that changed, spread over the ticks between checkpoints.** The cost is bounded by the changed set, not by the world, and has to fetch ahead (see above). With all 1,000,000 changed it is 34 ms on the E-core and 140 ms busy, which is too much to add to a tick that is already busy at the 100 ms line when done at once; done in slices over the ticks of a checkpoint interval it is a few tens of milliseconds a tick. Hashing everything from scratch (13 to 39 ms) is for loading and for a desync report.
-- **Memory: about 50 MiB for the state and its index**, so the 64 MiB snapshot limit in the requirements has room, but a capture that copies everything (38 MiB raw) doubles it, which is the reason for chunked, shared captures. This is far below any target's memory.
+- **Mark the structures that change and hash them once per checkpoint, in id order, with a prefetch and a cached hash per structure** (see "Making the hash cheaper"). The cost is bounded by the number of distinct changed structures, not by the world or by how often they change. With all 1,000,000 changed it adds 16 to 21 ms on the E-core and 41 to 70 ms when busy; slicing it over the ticks of the interval is still available if the busy case needs room. Hashing everything from scratch (6 to 13 ms, 33 to 39 busy) is for loading and for a desync report.
+- **Memory: about 50 MiB for the state and its index, 8 MiB more for the cached hashes**, so the 64 MiB snapshot limit in the requirements has room, but a capture that copies everything (38 MiB raw) doubles it, which is the reason for chunked, shared captures. This is far below any target's memory.
 - **Commands are cheap, the removal search is the one to bound.** A placement costs a few microseconds, so hundreds per tick are no problem. A removal that uses its whole 10,000-piece budget costs up to 2.6 ms busy, so the number of removal searches per tick has to be capped as well (a few, in command order, the rest refused or deferred; to decide).
 - **A snapshot of a full world is about 38 MiB before compression.** Reading it back and validating it takes up to 100 ms, once, while loading, so it is not a budget problem; sending it is (2,400 pieces of 16 KiB), which is why compression and sending the chunks near the camera first matter, and neither is measured here.
 - **What a slow tick costs the player.** A command executes `input delay` ticks after it is sent, and with 250 ms ticks that is half a second to three quarters before the world shows it. The placement preview (a ghost drawn from the same validation function) and the interpolation of what moves have to carry the feel; the input delay itself can be one tick. Items on belts move in steps of one tick, so they are drawn interpolated, never stepped.
+
+## Making the hash cheaper
+
+The first pass measured the hash as the update of one structure's share at every change, with a prefetch (the "incremental hash" rows above). The benchmark now compares four ways of keeping the hash up to date over a checkpoint interval, on structures that changed once (R=1) or four times (R=4) in it. Each number is the time the hash adds, on top of the tick's own work (the tick touches the structure whatever the hash does, so its cache miss is not charged to the hash); every variant is checked against a hash from scratch afterwards.
+
+- **L0, at every change:** take the structure's old hash off the sum and put the new one on, as the tick changes it: two hashes per change.
+- **L1, marks and a cache:** the tick only marks the structure in a bitset. At the checkpoint the marks are collected in id order and each marked structure is hashed once, with a prefetch, against a cached hash (8 more bytes a structure: about 8 MiB for 1,000,000).
+- **L2, block rehash:** no cached hash. A block of 1,024 ids with any mark is hashed whole, from scratch, and replaces its share of the sum.
+- **L3, L1 with a cheaper mix:** the hash of a structure with four wide multiplies (a 64 x 64 to 128 bit product folded to 64 bits) instead of eighteen.
+
+Milliseconds added per checkpoint, E-core / E-core with the memory busy (ns per dirty structure in the benchmark's output):
+
+| Dirty structures, how changed | L0 at every change | L1 marks and cache | L2 block rehash | L3 L1 + cheaper mix |
+|---|---|---|---|---|
+| 1,000,000 scattered, R=1 | 18 / 102 | 17 / 46 | 16 / 42 | 16 / 41 |
+| 1,000,000 scattered, R=4 | 69 / 416 | 20 / 70 | 16 / 62 | 21 / 68 |
+| 1,000,000 in runs of 64 ids, R=1 | 19 / 25 | 16 / 41 | 14 / 41 | 9 / 36 |
+| 1,000,000 in runs of 64 ids, R=4 | 80 / 96 | 16 / 47 | 12 / 39 | 8 / 42 |
+| 100,000 scattered, R=4 | 7.1 / 41 | 2.2 / 13 | 14 / 41 | 1.9 / 12 |
+| 100,000 in runs of 64 ids, R=4 | 9.8 / 9.7 | 1.6 / 5.1 | 11 / 32 | 0.9 / 4.3 |
+| 10,000 scattered, R=4 | 0.95 / 1.1 | 0.25 / 0.27 | 14 / 40 | 0.19 / 0.78 |
+
+Hashing all 1,000,000 from scratch: 12.6 / 38.6 ms with the eighteen-multiply mix, 5.8 / 33.4 ms with the wide one.
+
+What the numbers say:
+
+- **Hashing once per checkpoint is the big win when a structure changes more than once in the interval.** At R=4 with 1,000,000 dirty, L1 is 3.4 times faster than L0 on the E-core (20 against 69 ms) and 5.9 times faster when busy (70 against 416 ms), and the cost no longer grows with the number of changes, only with the number of distinct structures. That is the case that mattered: 416 ms was past the whole tick.
+- **It is not a win when each structure changes once.** At R=1, L1 is level with L0 on the E-core (17 against 18 ms for scattered) and slower in two cases (runs of 64 when busy: 41 against 25 ms; 100,000 in runs, busy: 4.3 against 2.2 ms), because the checkpoint reads the structure a second time, cold. L0 is measured with the structure freshly in cache from the tick, which flatters it a little. So the interval length and how often a structure changes in it decide: with staggered updates, long intervals favor L1.
+- **The cheaper mix helps when the hash is the limit, not the memory.** From scratch on the E-core it halves the time (12.6 to 5.8 ms) and for clustered dirty structures it halves L1 (16 to 8 ms at 1,000,000 in runs, R=4). Scattered or busy, it changes nothing (20 against 21 ms; 70 against 68 ms), because the time is in the memory, where roughly 40 ms for 1,000,000 structures is a floor on this machine under load. The wide multiply needs a 128-bit product: `unsigned __int128` in clang and gcc, `_umul128` or `UnsignedMultiplyHigh` on MSVC, `umulh` on ARM64; every platform computes the same value, which the cross-compiler check would confirm.
+- **Block rehash is for dense dirty sets only.** It matches or beats L1 when most blocks are dirty (12 to 16 ms against 16 to 20 ms at 1,000,000) and saves the 8 MiB cache, but costs 14 to 40 ms for 10,000 scattered changes (55 times L1 on the E-core, 150 times when busy) and about 7 times L1 for 100,000, because every block is touched. Use it per block when a block is mostly dirty and L1 otherwise, if the memory matters.
+- **Left over:** this is single threaded. When the memory is busy the floor is the memory, so a parallel hash will gain little there and more on an unloaded machine.
+
+The targets hold with a margin now: a checkpoint with every one of the 1,000,000 structures changed adds 8 to 21 ms on the E-core and 36 to 70 ms when busy, in one tick, at R=4, against 69 to 80 and 96 to 416 ms before.
 
 ## What this does not tell
 
