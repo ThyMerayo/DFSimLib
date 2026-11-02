@@ -65,7 +65,8 @@ namespace DFSim
 		UnknownCommand
 	};
 
-	// One square of the world
+	// What is on one square of the world, put together from the terrain and the structure standing there; a copy, for looking at the world. The simulation does
+	// not keep tiles: it keeps entities, and the terrain apart.
 	struct FTile
 	{
 		// Terrain: whether there is ore under the tile, which a miner needs
@@ -92,19 +93,62 @@ namespace DFSim
 		uint8 Output = 0;
 	};
 
-	// The factory on a tile grid. Everything is integers: tiles are addressed by column and row, never by position, so
-	// there is nothing to round. This holds the world, the rules of building and how items move; what the machines
-	// make out of them comes on top.
+	// A reference to a placed structure: its slot, and the generation the slot had when the structure was placed. Taking the structure down moves the generation
+	// of the slot on, so a reference kept past that is refused (see IsAlive) and cannot reach whatever is built in the slot next.
+	struct FEntityId
+	{
+		int32 Index = -1;
+		uint32 Generation = 0;
+
+		[[nodiscard]] bool IsValid() const { return Index >= 0; }
+	};
+
+	// What every structure has: where it stands, what it is and who built it. A slot that holds nothing has no kind, is on the list of free slots through NextFree
+	// and keeps its generation.
+	struct FEntityHeader
+	{
+		uint32 Generation = 0;
+		int32 Cell = -1;
+		int32 NextFree = -1;
+		uint8 Kind = 0;
+		uint8 Direction = 0;
+		uint16 Owner = 0;
+	};
+
+	// The state of the structures that store items: how many ore and how many plates a chest holds
+	struct FChestState
+	{
+		uint32 Count = 0;
+		uint32 Plates = 0;
+	};
+
+	// The state of a furnace: the ore waiting, how far along the batch being smelted is (zero: none) and the plates waiting to go out
+	struct FFurnaceState
+	{
+		uint8 Input = 0;
+		uint8 Progress = 0;
+		uint8 Output = 0;
+	};
+
+	// The factory on a tile grid, made of entities. Everything is integers: structures are addressed by column and row when a player acts on them, never by
+	// position, so there is nothing to round. This holds the world, the rules of building and how items move; what the machines make out of them comes on top.
 	//
-	// A tick first carries out the commands, then moves the items, lets the miners produce and the furnaces smelt:
-	//  - Every MoveInterval ticks each belt hands its item to the tile it faces: a belt that holds nothing, or a chest
-	//    with room. Whether a belt is free is judged on how the tiles stood when the move began, so a full line does
+	// The terrain (the ore) is one value per cell and never changes. Every structure is an entity: a slot in dense arrays, with a header (kind, facing, owner
+	// and cell) and, in arrays of their own indexed by the same slot, the state of the components a kind has (the item on a belt, the stock of a chest, the
+	// batch of a furnace). A slot is found again by its slot and generation (FEntityId); a slot freed by taking a structure down goes on a list of free
+	// slots, the next building to be placed takes the slot most recently freed, and the list is part of the saved state, so every peer gives the same slot
+	// to the same building. Three things are derived and neither saved nor hashed: the grid that says which slot stands on each cell, and for each structure
+	// the slot it faces (its link), both worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the grid.
+	//
+	// A tick first carries out the commands, then moves the items, lets the miners produce and the furnaces smelt, each going through the slots in order:
+	//  - Every MoveInterval ticks each belt hands its item to the structure it faces: a belt that holds nothing, or a chest
+	//    with room. Whether a belt is free is judged on how the belts stood when the move began, so a full line does
 	//    not shift as one: only the item at its head leaves and the gap travels back along the belt. When several belts
-	//    face the same free belt the one with the lowest index wins and the others wait.
-	//  - Every MineInterval ticks each miner puts one ore on the tile it faces, if that is a belt that holds nothing, a
+	//    face the same free belt the one with the lowest slot wins and the others wait.
+	//  - Every MineInterval ticks each miner puts one ore on the structure it faces, if that is a belt that holds nothing, a
 	//    chest with room or a furnace that is not full; otherwise it skips that turn.
 	//  - A furnace takes ore only. It starts a batch when it has ore and room for the plate, turns one ore into one
-	//    plate in SmeltTicks ticks and, with the belts' moves, passes plates on to the tile it faces like a belt does.
+	//    plate in SmeltTicks ticks and, with the belts' moves, passes plates on to the structure it faces like a belt does.
 	// A chest takes any item and counts each kind; nothing leaves it yet.
 	//
 	// The ore is laid out from the seed when the world is made. Change the layout, the rules or the saved format and
@@ -112,7 +156,7 @@ namespace DFSim
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 4;
+		static constexpr uint32 Version = 5;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -136,10 +180,12 @@ namespace DFSim
 		explicit FFactorySimulation(uint64 Seed)
 		{
 			Rng.Seed(Seed, 77);
-			Tiles.Reserve(TileCount);
+			Ore.Reserve(TileCount);
+			CellEntity.Reserve(TileCount);
 			for (int32 Index = 0; Index < TileCount; ++Index)
 			{
-				Tiles.Add(FTile());
+				Ore.Add(0);
+				CellEntity.Add(-1);
 			}
 			for (int32 Deposit = 0; Deposit < DepositCount; ++Deposit)
 			{
@@ -152,19 +198,63 @@ namespace DFSim
 						const int32 Distance = (OffsetX < 0 ? -OffsetX : OffsetX) + (OffsetY < 0 ? -OffsetY : OffsetY);
 						if (Distance <= DepositRadius && InBounds(CenterX + OffsetX, CenterY + OffsetY))
 						{
-							Tiles[IndexOf(CenterX + OffsetX, CenterY + OffsetY)].Ore = 1;
+							Ore[IndexOf(CenterX + OffsetX, CenterY + OffsetY)] = 1;
 						}
 					}
 				}
 			}
-			TileHash.Reset(TileCount);
+			TerrainHash = HashTerrain(Ore);
+			EntityHash.Reset(0);
 		}
 
 		[[nodiscard]] static bool InBounds(int32 X, int32 Y) { return X >= 0 && X < Width && Y >= 0 && Y < Height; }
 
 		[[nodiscard]] static int32 IndexOf(int32 X, int32 Y) { return Y * Width + X; }
 
-		[[nodiscard]] const FTile& GetTile(int32 X, int32 Y) const { return Tiles[IndexOf(X, Y)]; }
+		// What is on a cell: the terrain and the structure that stands there, if any
+		[[nodiscard]] FTile GetTile(int32 X, int32 Y) const
+		{
+			const int32 Cell = IndexOf(X, Y);
+			FTile Tile;
+			Tile.Ore = Ore[Cell];
+			const int32 Slot = CellEntity[Cell];
+			if (Slot >= 0)
+			{
+				const FEntityHeader& Header = Entities.Headers[Slot];
+				Tile.Building = Header.Kind;
+				Tile.Direction = Header.Direction;
+				Tile.Owner = Header.Owner;
+				Tile.Item = Entities.BeltItems[Slot];
+				Tile.Count = Entities.Chests[Slot].Count;
+				Tile.Plates = Entities.Chests[Slot].Plates;
+				Tile.Input = Entities.Furnaces[Slot].Input;
+				Tile.Progress = Entities.Furnaces[Slot].Progress;
+				Tile.Output = Entities.Furnaces[Slot].Output;
+			}
+			return Tile;
+		}
+
+		// The structure standing on a cell: an invalid id off the map and where nothing stands
+		[[nodiscard]] FEntityId FindAt(int32 X, int32 Y) const
+		{
+			if (!InBounds(X, Y) || CellEntity[IndexOf(X, Y)] < 0)
+			{
+				return FEntityId();
+			}
+			FEntityId Id;
+			Id.Index = CellEntity[IndexOf(X, Y)];
+			Id.Generation = Entities.Headers[Id.Index].Generation;
+			return Id;
+		}
+
+		// Whether the structure the id was made for still stands: not taken down since, and its slot not given to another
+		[[nodiscard]] bool IsAlive(FEntityId Id) const
+		{
+			return Id.Index >= 0 && Id.Index < Entities.Num() && Entities.Headers[Id.Index].Kind != 0 && Entities.Headers[Id.Index].Generation == Id.Generation;
+		}
+
+		// How many slots there are, free or taken: slots are never given back, only reused
+		[[nodiscard]] int32 GetSlotCount() const { return Entities.Num(); }
 
 		// How many commands were carried out and how many refused so far
 		[[nodiscard]] uint32 GetPlaced() const { return Placed; }
@@ -182,9 +272,9 @@ namespace DFSim
 		[[nodiscard]] int32 CountItemsOnBelts() const
 		{
 			int32 Count = 0;
-			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				Count += Tiles[Index].Item != 0 ? 1 : 0;
+				Count += Entities.BeltItems[Slot] != 0 ? 1 : 0;
 			}
 			return Count;
 		}
@@ -192,9 +282,9 @@ namespace DFSim
 		[[nodiscard]] int32 CountBuildings() const
 		{
 			int32 Count = 0;
-			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				Count += Tiles[Index].Building != static_cast<uint8>(EBuilding::None) ? 1 : 0;
+				Count += Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None) ? 1 : 0;
 			}
 			return Count;
 		}
@@ -207,13 +297,13 @@ namespace DFSim
 			{
 				return false;
 			}
-			FTile& Tile = Tiles[IndexOf(X, Y)];
-			if (Tile.Building != static_cast<uint8>(EBuilding::Belt) || Tile.Item != 0)
+			const int32 Slot = CellEntity[IndexOf(X, Y)];
+			if (Slot < 0 || Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Belt) || Entities.BeltItems[Slot] != 0)
 			{
 				return false;
 			}
-			Tile.Item = static_cast<uint8>(Item);
-			TileHash.MarkDirty(IndexOf(X, Y));
+			Entities.BeltItems[Slot] = static_cast<uint8>(Item);
+			EntityHash.MarkDirty(Slot);
 			return true;
 		}
 
@@ -253,24 +343,24 @@ namespace DFSim
 			++Tick;
 		}
 
-		// The hash of the state: the counters, and the sum of a hash of each tile. The tiles that changed since the last call are marked as they change, and
-		// only those are hashed (see FIncrementalHash), so the cost follows what happened and not the size of the world. The cache lives in a mutable
-		// member: the result is the same as HashFromScratch, but two calls must not overlap on different threads.
+		// The hash of the state: the counters, the terrain, the head of the free list and the sum of a hash of each slot. The slots that changed since the last
+		// call are marked as they change, and only those are hashed (see FIncrementalHash), so the cost follows what happened and not the size of the world. The
+		// cache lives in a mutable member: the result is the same as HashFromScratch, but two calls must not overlap on different threads.
 		[[nodiscard]] uint64 Hash() const override
 		{
-			const uint64 TileSum = TileHash.Refresh([this](int32 Index) { return HashTile(Index, Tiles[Index]); }, [this](int32 Index) { Prefetch(&Tiles[Index]); });
-			return Combine(TileSum);
+			const uint64 SlotSum = EntityHash.Refresh([this](int32 Slot) { return HashSlot(Slot); }, [this](int32 Slot) { PrefetchSlot(Slot); });
+			return Combine(SlotSum);
 		}
 
-		// The same hash computed over every tile, ignoring and leaving alone the marks: for tests and tools that check the incremental one
+		// The same hash computed over every slot, ignoring and leaving alone the marks: for tests and tools that check the incremental one
 		[[nodiscard]] uint64 HashFromScratch() const
 		{
-			uint64 TileSum = 0;
-			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+			uint64 SlotSum = 0;
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				TileSum += HashTile(Index, Tiles[Index]);
+				SlotSum += HashSlot(Slot);
 			}
-			return Combine(TileSum);
+			return Combine(SlotSum);
 		}
 
 		[[nodiscard]] uint32 GetTick() const override { return Tick; }
@@ -286,19 +376,27 @@ namespace DFSim
 			Out.WriteU32(Mined);
 			Out.WriteU32(Delivered);
 			Out.WriteU32(Smelted);
-			Out.WriteU32(static_cast<uint32>(Tiles.Num()));
-			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
+			Out.WriteU32(static_cast<uint32>(Entities.FreeHead));
+			Out.WriteU32(static_cast<uint32>(Entities.Num()));
+			for (int32 Cell = 0; Cell < TileCount; ++Cell)
 			{
-				Out.WriteU8(Tiles[Index].Ore);
-				Out.WriteU8(Tiles[Index].Building);
-				Out.WriteU8(Tiles[Index].Direction);
-				Out.WriteU16(Tiles[Index].Owner);
-				Out.WriteU8(Tiles[Index].Item);
-				Out.WriteU32(Tiles[Index].Count);
-				Out.WriteU32(Tiles[Index].Plates);
-				Out.WriteU8(Tiles[Index].Input);
-				Out.WriteU8(Tiles[Index].Progress);
-				Out.WriteU8(Tiles[Index].Output);
+				Out.WriteU8(Ore[Cell]);
+			}
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			{
+				const FEntityHeader& Header = Entities.Headers[Slot];
+				Out.WriteU32(Header.Generation);
+				Out.WriteU32(static_cast<uint32>(Header.Cell));
+				Out.WriteU32(static_cast<uint32>(Header.NextFree));
+				Out.WriteU8(Header.Kind);
+				Out.WriteU8(Header.Direction);
+				Out.WriteU16(Header.Owner);
+				Out.WriteU8(Entities.BeltItems[Slot]);
+				Out.WriteU32(Entities.Chests[Slot].Count);
+				Out.WriteU32(Entities.Chests[Slot].Plates);
+				Out.WriteU8(Entities.Furnaces[Slot].Input);
+				Out.WriteU8(Entities.Furnaces[Slot].Progress);
+				Out.WriteU8(Entities.Furnaces[Slot].Output);
 			}
 		}
 
@@ -313,32 +411,85 @@ namespace DFSim
 			const uint32 LoadedMined = In.ReadU32();
 			const uint32 LoadedDelivered = In.ReadU32();
 			const uint32 LoadedSmelted = In.ReadU32();
-			const uint32 Count = In.ReadU32();
-			// The increment of a generator is always odd, and the world has a fixed size
-			if (In.bFailed || (LoadedInc & 1) == 0 || Count != static_cast<uint32>(TileCount))
+			const int32 LoadedFreeHead = static_cast<int32>(In.ReadU32());
+			const uint32 SlotCount = In.ReadU32();
+			// The increment of a generator is always odd, and there is at most one structure to a cell, so never more slots than cells
+			if (In.bFailed || (LoadedInc & 1) == 0 || SlotCount > static_cast<uint32>(TileCount))
 			{
 				return false;
 			}
-			TArray<FTile> LoadedTiles;
-			LoadedTiles.Reserve(TileCount);
-			for (int32 Index = 0; Index < TileCount; ++Index)
+			TArray<uint8> LoadedOre;
+			LoadedOre.Reserve(TileCount);
+			for (int32 Cell = 0; Cell < TileCount; ++Cell)
 			{
-				FTile Tile;
-				Tile.Ore = In.ReadU8();
-				Tile.Building = In.ReadU8();
-				Tile.Direction = In.ReadU8();
-				Tile.Owner = In.ReadU16();
-				Tile.Item = In.ReadU8();
-				Tile.Count = In.ReadU32();
-				Tile.Plates = In.ReadU32();
-				Tile.Input = In.ReadU8();
-				Tile.Progress = In.ReadU8();
-				Tile.Output = In.ReadU8();
-				if (In.bFailed || !IsConsistent(Tile))
+				LoadedOre.Add(In.ReadU8());
+				if (In.bFailed || LoadedOre[Cell] > 1)
 				{
 					return false;
 				}
-				LoadedTiles.Add(Tile);
+			}
+			FEntities Loaded;
+			TArray<int32> LoadedCells;
+			LoadedCells.Reserve(TileCount);
+			for (int32 Cell = 0; Cell < TileCount; ++Cell)
+			{
+				LoadedCells.Add(-1);
+			}
+			int32 FreeSlots = 0;
+			for (int32 Slot = 0; Slot < static_cast<int32>(SlotCount); ++Slot)
+			{
+				(void)Loaded.AddSlot();
+				FEntityHeader& Header = Loaded.Headers[Slot];
+				Header.Generation = In.ReadU32();
+				Header.Cell = static_cast<int32>(In.ReadU32());
+				Header.NextFree = static_cast<int32>(In.ReadU32());
+				Header.Kind = In.ReadU8();
+				Header.Direction = In.ReadU8();
+				Header.Owner = In.ReadU16();
+				Loaded.BeltItems[Slot] = In.ReadU8();
+				Loaded.Chests[Slot].Count = In.ReadU32();
+				Loaded.Chests[Slot].Plates = In.ReadU32();
+				Loaded.Furnaces[Slot].Input = In.ReadU8();
+				Loaded.Furnaces[Slot].Progress = In.ReadU8();
+				Loaded.Furnaces[Slot].Output = In.ReadU8();
+				if (In.bFailed || !IsConsistent(Loaded, Slot, LoadedOre))
+				{
+					return false;
+				}
+				if (Header.Kind == static_cast<uint8>(EBuilding::None))
+				{
+					++FreeSlots;
+				}
+				else if (LoadedCells[Header.Cell] >= 0)
+				{
+					return false;
+				}
+				else
+				{
+					LoadedCells[Header.Cell] = Slot;
+				}
+			}
+			// The free list holds every free slot once and nothing else, and ends
+			Loaded.FreeHead = LoadedFreeHead;
+			TArray<uint8> Seen;
+			Seen.Reserve(static_cast<int32>(SlotCount));
+			for (uint32 Slot = 0; Slot < SlotCount; ++Slot)
+			{
+				Seen.Add(0);
+			}
+			int32 Listed = 0;
+			for (int32 Slot = LoadedFreeHead; Slot != -1; Slot = Loaded.Headers[Slot].NextFree)
+			{
+				if (Slot < 0 || Slot >= static_cast<int32>(SlotCount) || Loaded.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None) || Seen[Slot] != 0)
+				{
+					return false;
+				}
+				Seen[Slot] = 1;
+				++Listed;
+			}
+			if (Listed != FreeSlots)
+			{
+				return false;
 			}
 			Tick = LoadedTick;
 			Rng.State = LoadedState;
@@ -349,14 +500,51 @@ namespace DFSim
 			Mined = LoadedMined;
 			Delivered = LoadedDelivered;
 			Smelted = LoadedSmelted;
-			Tiles = LoadedTiles;
-			TileHash.Reset(TileCount);
+			Ore = LoadedOre;
+			Entities = Loaded;
+			CellEntity = LoadedCells;
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			{
+				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None))
+				{
+					Relink(Slot);
+				}
+			}
+			TerrainHash = HashTerrain(Ore);
+			EntityHash.Reset(Entities.Num());
 			return true;
 		}
 
 	private:
-		// The hash of the counters together with the sum of the tiles' hashes
-		[[nodiscard]] uint64 Combine(uint64 TileSum) const
+		// All the slots: the header of each, and for each component the array of what its kind keeps in it, all indexed by slot (a slot whose kind does not
+		// have the component keeps it zero). Targets is derived: the slot each structure faces, or -1.
+		struct FEntities
+		{
+			TArray<FEntityHeader> Headers;
+			TArray<uint8> BeltItems;
+			TArray<FChestState> Chests;
+			TArray<FFurnaceState> Furnaces;
+			TArray<int32> Targets;
+
+			// The head of the list of free slots, or -1
+			int32 FreeHead = -1;
+
+			[[nodiscard]] int32 Num() const { return Headers.Num(); }
+
+			// Appends an empty slot, which is not on the free list, and returns it
+			int32 AddSlot()
+			{
+				Headers.Add(FEntityHeader());
+				BeltItems.Add(0);
+				Chests.Add(FChestState());
+				Furnaces.Add(FFurnaceState());
+				Targets.Add(-1);
+				return Headers.Num() - 1;
+			}
+		};
+
+		// The hash of the counters together with the terrain, the free list and the sum of the slots' hashes
+		[[nodiscard]] uint64 Combine(uint64 SlotSum) const
 		{
 			FStateHasher Hasher;
 			Hasher.AddU32(Tick);
@@ -368,56 +556,91 @@ namespace DFSim
 			Hasher.AddU32(Mined);
 			Hasher.AddU32(Delivered);
 			Hasher.AddU32(Smelted);
-			Hasher.AddU64(TileSum);
+			Hasher.AddU64(TerrainHash);
+			Hasher.AddI32(Entities.FreeHead);
+			Hasher.AddU32(static_cast<uint32>(Entities.Num()));
+			Hasher.AddU64(SlotSum);
 			return Hasher.Finish();
 		}
 
-		// The hash of one tile and where it is: every field, packed into three words and mixed with four wide multiplies
-		[[nodiscard]] static uint64 HashTile(int32 Index, const FTile& Tile)
+		// The terrain never changes after the world is made or loaded, so it is hashed then and not at every call
+		[[nodiscard]] static uint64 HashTerrain(const TArray<uint8>& Terrain)
 		{
-			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Index)) | static_cast<uint64>(Tile.Ore) << 32 | static_cast<uint64>(Tile.Building) << 40
-				| static_cast<uint64>(Tile.Direction) << 48 | static_cast<uint64>(Tile.Item) << 56;
-			const uint64 Word1 = static_cast<uint64>(Tile.Owner) | static_cast<uint64>(Tile.Input) << 16 | static_cast<uint64>(Tile.Progress) << 24 | static_cast<uint64>(Tile.Output) << 32;
-			const uint64 Word2 = static_cast<uint64>(Tile.Count) | static_cast<uint64>(Tile.Plates) << 32;
-			const uint64 First = FoldedMultiply(Word0 ^ 0xa0761d6478bd642fULL, Word1 ^ 0xe7037ed1a0b428dbULL);
-			const uint64 Second = FoldedMultiply(Word2 ^ 0x8ebc6af09c88c6e3ULL, First ^ 0x589965cc75374cc3ULL);
-			return FoldedMultiply(Second ^ 0x1d8e4e27c47d124fULL, 0xeb44accab455d165ULL);
+			FStateHasher Hasher;
+			for (int32 Cell = 0; Cell < Terrain.Num(); ++Cell)
+			{
+				Hasher.AddU8(Terrain[Cell]);
+			}
+			return Hasher.Finish();
 		}
 
-		// What a saved tile may hold: known values only, a miner only on ore, an item only on a belt, stock only in a
-		// chest, ore, progress and plates only in a furnace and no more than it can hold, and an empty tile with nothing
-		// but its terrain, so that one state has exactly one set of bytes
-		[[nodiscard]] static bool IsConsistent(const FTile& Tile)
+		// The hash of one slot and which it is: every field, free slots too (their generation and the free list are state), packed into four words and mixed
+		// with three wide multiplies
+		[[nodiscard]] uint64 HashSlot(int32 Slot) const
 		{
-			if (Tile.Ore > 1 || Tile.Building >= static_cast<uint8>(EBuilding::Count) || Tile.Direction >= static_cast<uint8>(EDirection::Count) || Tile.Item >= static_cast<uint8>(EItem::Count))
+			const FEntityHeader& Header = Entities.Headers[Slot];
+			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Slot)) | static_cast<uint64>(Header.Kind) << 32 | static_cast<uint64>(Header.Direction) << 40
+				| static_cast<uint64>(Entities.BeltItems[Slot]) << 48 | static_cast<uint64>(Entities.Furnaces[Slot].Input) << 56;
+			const uint64 Word1 = static_cast<uint64>(Header.Owner) | static_cast<uint64>(Entities.Furnaces[Slot].Progress) << 16 | static_cast<uint64>(Entities.Furnaces[Slot].Output) << 24
+				| static_cast<uint64>(static_cast<uint32>(Header.NextFree)) << 32;
+			const uint64 Word2 = static_cast<uint64>(Entities.Chests[Slot].Count) | static_cast<uint64>(Entities.Chests[Slot].Plates) << 32;
+			const uint64 Word3 = static_cast<uint64>(Header.Generation) | static_cast<uint64>(static_cast<uint32>(Header.Cell)) << 32;
+			const uint64 First = FoldedMultiply(Word0 ^ 0xa0761d6478bd642fULL, Word1 ^ 0xe7037ed1a0b428dbULL);
+			const uint64 Second = FoldedMultiply(Word2 ^ 0x8ebc6af09c88c6e3ULL, Word3 ^ 0x589965cc75374cc3ULL);
+			return FoldedMultiply(First ^ 0x1d8e4e27c47d124fULL, Second ^ 0xeb44accab455d165ULL);
+		}
+
+		// Starts the read of what HashSlot will read of a slot
+		void PrefetchSlot(int32 Slot) const
+		{
+			Prefetch(&Entities.Headers[Slot]);
+			Prefetch(&Entities.BeltItems[Slot]);
+			Prefetch(&Entities.Chests[Slot]);
+			Prefetch(&Entities.Furnaces[Slot]);
+		}
+
+		// What a saved slot may hold. A free slot holds nothing but its generation and its place on the free list. A taken one is on a cell of the map and not
+		// on the free list, and holds known values only: a miner only on ore, an item only on a belt, stock only in a chest, ore, progress and plates only in
+		// a furnace and no more than it can hold, so that one state has exactly one set of bytes.
+		[[nodiscard]] static bool IsConsistent(const FEntities& Loaded, int32 Slot, const TArray<uint8>& Terrain)
+		{
+			const FEntityHeader& Header = Loaded.Headers[Slot];
+			const uint8 Item = Loaded.BeltItems[Slot];
+			const FChestState& Chest = Loaded.Chests[Slot];
+			const FFurnaceState& Furnace = Loaded.Furnaces[Slot];
+			if (Header.Kind >= static_cast<uint8>(EBuilding::Count) || Header.Direction >= static_cast<uint8>(EDirection::Count) || Item >= static_cast<uint8>(EItem::Count))
 			{
 				return false;
 			}
-			if (Tile.Item != 0 && Tile.Building != static_cast<uint8>(EBuilding::Belt))
+			if (Item != 0 && Header.Kind != static_cast<uint8>(EBuilding::Belt))
 			{
 				return false;
 			}
-			if ((Tile.Count != 0 || Tile.Plates != 0) && Tile.Building != static_cast<uint8>(EBuilding::Chest))
+			if ((Chest.Count != 0 || Chest.Plates != 0) && Header.Kind != static_cast<uint8>(EBuilding::Chest))
 			{
 				return false;
 			}
-			if (Tile.Count > MaxStored || Tile.Plates > MaxStored)
+			if (Chest.Count > MaxStored || Chest.Plates > MaxStored)
 			{
 				return false;
 			}
-			if ((Tile.Input != 0 || Tile.Progress != 0 || Tile.Output != 0) && Tile.Building != static_cast<uint8>(EBuilding::Furnace))
+			if ((Furnace.Input != 0 || Furnace.Progress != 0 || Furnace.Output != 0) && Header.Kind != static_cast<uint8>(EBuilding::Furnace))
 			{
 				return false;
 			}
-			if (Tile.Input > FurnaceInputMax || Tile.Progress >= SmeltTicks || Tile.Output > FurnaceOutputMax)
+			if (Furnace.Input > FurnaceInputMax || Furnace.Progress >= SmeltTicks || Furnace.Output > FurnaceOutputMax)
 			{
 				return false;
 			}
-			if (Tile.Building == static_cast<uint8>(EBuilding::None))
+			if (Header.Kind == static_cast<uint8>(EBuilding::None))
 			{
-				return Tile.Direction == 0 && Tile.Owner == 0;
+				return Header.Direction == 0 && Header.Owner == 0 && Header.Cell == -1;
 			}
-			return Tile.Building != static_cast<uint8>(EBuilding::Miner) || Tile.Ore == 1;
+			if (Header.NextFree != -1 || Header.Cell < 0 || Header.Cell >= TileCount)
+			{
+				return false;
+			}
+			return Header.Kind != static_cast<uint8>(EBuilding::Miner) || Terrain[Header.Cell] == 1;
 		}
 
 		EFactoryResult Place(const FCommand& Command)
@@ -435,20 +658,26 @@ namespace DFSim
 			{
 				return EFactoryResult::BadDirection;
 			}
-			const int32 Index = IndexOf(Command.Args[0], Command.Args[1]);
-			FTile& Tile = Tiles[Index];
-			if (Tile.Building != static_cast<uint8>(EBuilding::None))
+			const int32 Cell = IndexOf(Command.Args[0], Command.Args[1]);
+			if (CellEntity[Cell] >= 0)
 			{
 				return EFactoryResult::Occupied;
 			}
-			if (Command.Args[2] == static_cast<int32>(EBuilding::Miner) && Tile.Ore == 0)
+			if (Command.Args[2] == static_cast<int32>(EBuilding::Miner) && Ore[Cell] == 0)
 			{
 				return EFactoryResult::NeedsOre;
 			}
-			TileHash.MarkDirty(Index);
-			Tile.Building = static_cast<uint8>(Command.Args[2]);
-			Tile.Direction = static_cast<uint8>(Command.Args[3]);
-			Tile.Owner = Command.Player;
+			const int32 Slot = Allocate();
+			FEntityHeader& Header = Entities.Headers[Slot];
+			Header.Cell = Cell;
+			Header.Kind = static_cast<uint8>(Command.Args[2]);
+			Header.Direction = static_cast<uint8>(Command.Args[3]);
+			Header.Owner = Command.Player;
+			CellEntity[Cell] = Slot;
+			EntityHash.MarkDirty(Slot);
+			// The new structure faces what is there, and what faces its cell now faces it
+			Relink(Slot);
+			RelinkAround(Cell);
 			++Placed;
 			return EFactoryResult::Done;
 		}
@@ -459,27 +688,48 @@ namespace DFSim
 			{
 				return EFactoryResult::OutOfBounds;
 			}
-			const int32 Index = IndexOf(Command.Args[0], Command.Args[1]);
-			FTile& Tile = Tiles[Index];
-			if (Tile.Building == static_cast<uint8>(EBuilding::None))
+			const int32 Cell = IndexOf(Command.Args[0], Command.Args[1]);
+			const int32 Slot = CellEntity[Cell];
+			if (Slot < 0)
 			{
 				return EFactoryResult::Empty;
 			}
-			TileHash.MarkDirty(Index);
-			Tile.Building = static_cast<uint8>(EBuilding::None);
-			Tile.Direction = 0;
-			Tile.Owner = 0;
-			Tile.Item = 0;
-			Tile.Count = 0;
-			Tile.Plates = 0;
-			Tile.Input = 0;
-			Tile.Progress = 0;
-			Tile.Output = 0;
+			// The slot goes to the head of the free list, with a new generation so that no old id reaches it
+			FEntityHeader& Header = Entities.Headers[Slot];
+			Header.Kind = static_cast<uint8>(EBuilding::None);
+			Header.Direction = 0;
+			Header.Owner = 0;
+			Header.Cell = -1;
+			++Header.Generation;
+			Header.NextFree = Entities.FreeHead;
+			Entities.FreeHead = Slot;
+			Entities.BeltItems[Slot] = 0;
+			Entities.Chests[Slot] = FChestState();
+			Entities.Furnaces[Slot] = FFurnaceState();
+			Entities.Targets[Slot] = -1;
+			CellEntity[Cell] = -1;
+			EntityHash.MarkDirty(Slot);
+			RelinkAround(Cell);
 			++Removed;
 			return EFactoryResult::Done;
 		}
 
-		// The tile a building faces, or -1 off the map
+		// A slot for a new structure: the most recently freed one, or a new one at the end
+		int32 Allocate()
+		{
+			if (Entities.FreeHead >= 0)
+			{
+				const int32 Slot = Entities.FreeHead;
+				Entities.FreeHead = Entities.Headers[Slot].NextFree;
+				Entities.Headers[Slot].NextFree = -1;
+				return Slot;
+			}
+			const int32 Slot = Entities.AddSlot();
+			EntityHash.Grow(Entities.Num());
+			return Slot;
+		}
+
+		// The cell a building faces, or -1 off the map
 		[[nodiscard]] static int32 Ahead(int32 Index, uint8 Direction)
 		{
 			const int32 X = Index % Width;
@@ -497,36 +747,55 @@ namespace DFSim
 			}
 		}
 
-		[[nodiscard]] bool IsBelt(int32 Index) const { return Tiles[Index].Building == static_cast<uint8>(EBuilding::Belt); }
-
-		// Whether a chest or a furnace at Target takes this item now; belts are judged apart, as the moves are collected
-		[[nodiscard]] bool TakesNow(int32 Target, uint8 Item) const
+		// Works out which slot a structure faces: the one on the cell ahead of it, if any
+		void Relink(int32 Slot)
 		{
-			const FTile& Tile = Tiles[Target];
-			if (Tile.Building == static_cast<uint8>(EBuilding::Chest))
-			{
-				return (Item == static_cast<uint8>(EItem::Ore) ? Tile.Count : Tile.Plates) < MaxStored;
-			}
-			return Tile.Building == static_cast<uint8>(EBuilding::Furnace) && Item == static_cast<uint8>(EItem::Ore) && Tile.Input < FurnaceInputMax;
+			const int32 Next = Ahead(Entities.Headers[Slot].Cell, Entities.Headers[Slot].Direction);
+			Entities.Targets[Slot] = Next < 0 ? -1 : CellEntity[Next];
 		}
 
-		// Hands the item to the chest or furnace at Target, which must take it
+		// Works out again what the structures on the four cells around a cell face, after a structure was placed or taken down on it
+		void RelinkAround(int32 Cell)
+		{
+			for (uint8 Direction = 0; Direction < static_cast<uint8>(EDirection::Count); ++Direction)
+			{
+				const int32 Near = Ahead(Cell, Direction);
+				if (Near >= 0 && CellEntity[Near] >= 0)
+				{
+					Relink(CellEntity[Near]);
+				}
+			}
+		}
+
+		[[nodiscard]] bool IsBelt(int32 Slot) const { return Entities.Headers[Slot].Kind == static_cast<uint8>(EBuilding::Belt); }
+
+		// Whether a chest or a furnace in Target takes this item now; belts are judged apart, as the moves are collected
+		[[nodiscard]] bool TakesNow(int32 Target, uint8 Item) const
+		{
+			const uint8 Kind = Entities.Headers[Target].Kind;
+			if (Kind == static_cast<uint8>(EBuilding::Chest))
+			{
+				return (Item == static_cast<uint8>(EItem::Ore) ? Entities.Chests[Target].Count : Entities.Chests[Target].Plates) < MaxStored;
+			}
+			return Kind == static_cast<uint8>(EBuilding::Furnace) && Item == static_cast<uint8>(EItem::Ore) && Entities.Furnaces[Target].Input < FurnaceInputMax;
+		}
+
+		// Hands the item to the chest or furnace in Target, which must take it
 		void Give(int32 Target, uint8 Item)
 		{
-			FTile& Tile = Tiles[Target];
-			TileHash.MarkDirty(Target);
-			if (Tile.Building == static_cast<uint8>(EBuilding::Furnace))
+			EntityHash.MarkDirty(Target);
+			if (Entities.Headers[Target].Kind == static_cast<uint8>(EBuilding::Furnace))
 			{
-				++Tile.Input;
+				++Entities.Furnaces[Target].Input;
 				return;
 			}
 			if (Item == static_cast<uint8>(EItem::Ore))
 			{
-				++Tile.Count;
+				++Entities.Chests[Target].Count;
 			}
 			else
 			{
-				++Tile.Plates;
+				++Entities.Chests[Target].Plates;
 			}
 			++Delivered;
 		}
@@ -539,20 +808,20 @@ namespace DFSim
 			TArray<int32> Targets;
 			TArray<uint8> Items;
 			TArray<uint8> Claimed;
-			Claimed.Reserve(TileCount);
-			for (int32 Index = 0; Index < TileCount; ++Index)
+			Claimed.Reserve(Entities.Num());
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				Claimed.Add(0);
 			}
-			for (int32 Index = 0; Index < TileCount; ++Index)
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				const FTile& Source = Tiles[Index];
+				const uint8 Kind = Entities.Headers[Slot].Kind;
 				uint8 Item = 0;
-				if (Source.Building == static_cast<uint8>(EBuilding::Belt))
+				if (Kind == static_cast<uint8>(EBuilding::Belt))
 				{
-					Item = Source.Item;
+					Item = Entities.BeltItems[Slot];
 				}
-				else if (Source.Building == static_cast<uint8>(EBuilding::Furnace) && Source.Output > 0)
+				else if (Kind == static_cast<uint8>(EBuilding::Furnace) && Entities.Furnaces[Slot].Output > 0)
 				{
 					Item = static_cast<uint8>(EItem::Plate);
 				}
@@ -560,22 +829,22 @@ namespace DFSim
 				{
 					continue;
 				}
-				const int32 Target = Ahead(Index, Source.Direction);
+				const int32 Target = Entities.Targets[Slot];
 				if (Target < 0)
 				{
 					continue;
 				}
-				if (IsBelt(Target) && Tiles[Target].Item == 0 && Claimed[Target] == 0)
+				if (IsBelt(Target) && Entities.BeltItems[Target] == 0 && Claimed[Target] == 0)
 				{
 					Claimed[Target] = 1;
-					Sources.Add(Index);
+					Sources.Add(Slot);
 					Targets.Add(Target);
 					Items.Add(Item);
 				}
 				else if (TakesNow(Target, Item))
 				{
 					Give(Target, Item);
-					Sources.Add(Index);
+					Sources.Add(Slot);
 					Targets.Add(-1);
 					Items.Add(Item);
 				}
@@ -584,45 +853,44 @@ namespace DFSim
 			{
 				if (Targets[Move] >= 0)
 				{
-					Tiles[Targets[Move]].Item = Items[Move];
-					TileHash.MarkDirty(Targets[Move]);
+					Entities.BeltItems[Targets[Move]] = Items[Move];
+					EntityHash.MarkDirty(Targets[Move]);
 				}
-				TileHash.MarkDirty(Sources[Move]);
-				FTile& From = Tiles[Sources[Move]];
-				if (From.Building == static_cast<uint8>(EBuilding::Belt))
+				EntityHash.MarkDirty(Sources[Move]);
+				if (IsBelt(Sources[Move]))
 				{
-					From.Item = 0;
+					Entities.BeltItems[Sources[Move]] = 0;
 				}
 				else
 				{
-					--From.Output;
+					--Entities.Furnaces[Sources[Move]].Output;
 				}
 			}
 		}
 
 		void Mine()
 		{
-			const uint8 Ore = static_cast<uint8>(EItem::Ore);
-			for (int32 Index = 0; Index < TileCount; ++Index)
+			const uint8 OreItem = static_cast<uint8>(EItem::Ore);
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				if (Tiles[Index].Building != static_cast<uint8>(EBuilding::Miner))
+				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Miner))
 				{
 					continue;
 				}
-				const int32 Target = Ahead(Index, Tiles[Index].Direction);
+				const int32 Target = Entities.Targets[Slot];
 				if (Target < 0)
 				{
 					continue;
 				}
-				if (IsBelt(Target) && Tiles[Target].Item == 0)
+				if (IsBelt(Target) && Entities.BeltItems[Target] == 0)
 				{
-					Tiles[Target].Item = Ore;
-					TileHash.MarkDirty(Target);
+					Entities.BeltItems[Target] = OreItem;
+					EntityHash.MarkDirty(Target);
 					++Mined;
 				}
-				else if (TakesNow(Target, Ore))
+				else if (TakesNow(Target, OreItem))
 				{
-					Give(Target, Ore);
+					Give(Target, OreItem);
 					++Mined;
 				}
 			}
@@ -630,37 +898,42 @@ namespace DFSim
 
 		void Smelt()
 		{
-			for (int32 Index = 0; Index < TileCount; ++Index)
+			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				FTile& Tile = Tiles[Index];
-				if (Tile.Building != static_cast<uint8>(EBuilding::Furnace))
+				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Furnace))
 				{
 					continue;
 				}
-				if (Tile.Progress > 0)
+				FFurnaceState& Furnace = Entities.Furnaces[Slot];
+				if (Furnace.Progress > 0)
 				{
-					TileHash.MarkDirty(Index);
-					++Tile.Progress;
-					if (Tile.Progress >= SmeltTicks)
+					EntityHash.MarkDirty(Slot);
+					++Furnace.Progress;
+					if (Furnace.Progress >= SmeltTicks)
 					{
-						Tile.Progress = 0;
-						++Tile.Output;
+						Furnace.Progress = 0;
+						++Furnace.Output;
 						++Smelted;
 					}
 				}
 				// A batch starts when there is ore and room for its plate
-				if (Tile.Progress == 0 && Tile.Input > 0 && Tile.Output < FurnaceOutputMax)
+				if (Furnace.Progress == 0 && Furnace.Input > 0 && Furnace.Output < FurnaceOutputMax)
 				{
-					TileHash.MarkDirty(Index);
-					--Tile.Input;
-					Tile.Progress = 1;
+					EntityHash.MarkDirty(Slot);
+					--Furnace.Input;
+					Furnace.Progress = 1;
 				}
 			}
 		}
 
-		TArray<FTile> Tiles;
-		// The sum of the tiles' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a tile marks it.
-		mutable FIncrementalHash TileHash;
+		// The terrain: one value per cell, 1 where there is ore
+		TArray<uint8> Ore;
+		// Which slot stands on each cell, or -1: derived from the headers, so neither saved nor hashed
+		TArray<int32> CellEntity;
+		FEntities Entities;
+		uint64 TerrainHash = 0;
+		// The sum of the slots' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a slot marks it.
+		mutable FIncrementalHash EntityHash;
 		FPcg32 Rng;
 		uint32 Tick = 0;
 		uint32 Placed = 0;

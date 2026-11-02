@@ -94,6 +94,20 @@ namespace DFSim
 
 		void MarkDirty(int32 Index) { Marks[Index >> 6] |= 1ULL << (Index & 63); }
 
+		// Adds items at the end until there are Count: they are marked, so the next refresh hashes them
+		void Grow(int32 Count)
+		{
+			for (int32 Index = Cache.Num(); Index < Count; ++Index)
+			{
+				Cache.Add(0);
+				if ((Index & 63) == 0)
+				{
+					Marks.Add(0);
+				}
+				MarkDirty(Index);
+			}
+		}
+
 		[[nodiscard]] int32 NumItems() const { return Cache.Num(); }
 
 		// The number of 64-item words of marks: the unit in which the work is split

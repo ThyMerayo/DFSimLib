@@ -64,6 +64,55 @@ namespace DFSim::Tests
 		}
 		return Count;
 	}
+
+	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the head of the free list 4, the number of slots 4; then the terrain, one byte per
+	// cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, kind, direction, owner 2, item, ore 4, plates 4, furnace input,
+	// progress and output
+	constexpr int32 FreeHeadAt = 4 + 8 + 8 + 24;
+	constexpr int32 SlotCountAt = FreeHeadAt + 4;
+	constexpr int32 TerrainAt = SlotCountAt + 4;
+	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
+	constexpr int32 SlotSize = 28;
+	constexpr int32 CellAt = 4;
+	constexpr int32 NextFreeAt = 8;
+	constexpr int32 KindAt = 12;
+	constexpr int32 DirectionAt = 13;
+	constexpr int32 OwnerAt = 14;
+	constexpr int32 ItemAt = 16;
+	constexpr int32 CountAt = 17;
+	constexpr int32 PlatesAt = 21;
+	constexpr int32 InputAt = 25;
+	constexpr int32 ProgressAt = 26;
+	constexpr int32 OutputAt = 27;
+
+	// Adds a slot to the bytes of a world, with the kind and cell given, no next free slot and nothing else, and returns where it starts. Each call counts
+	// one more slot, so use it on the save of a world that has fewer than 256.
+	int32 AppendSlot(TArray<uint8>& Bytes, uint8 Kind, int32 Cell)
+	{
+		const int32 At = Bytes.Num();
+		for (int32 Index = 0; Index < SlotSize; ++Index)
+		{
+			Bytes.Add(0);
+		}
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			Bytes[At + CellAt + Index] = static_cast<uint8>(static_cast<uint32>(Cell) >> (8 * Index));
+			Bytes[At + NextFreeAt + Index] = 0xff;
+		}
+		Bytes[At + KindAt] = Kind;
+		++Bytes[SlotCountAt];
+		return At;
+	}
+
+	// Makes the slot Slot the head of the free list
+	void SetFreeHead(TArray<uint8>& Bytes, int32 Slot)
+	{
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			Bytes[FreeHeadAt + Index] = static_cast<uint8>(static_cast<uint32>(Slot) >> (8 * Index));
+		}
+	}
+
 	// Steps the world that many ticks with no commands
 	void StepTicks(FFactorySimulation& Sim, int32 Ticks)
 	{
@@ -224,7 +273,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	TArray<uint64> Ignored;
 	TestTrue(TEXT("First half"), RunReplay(Replay, First, Ignored, 0, 350));
 	const FSnapshot Snapshot = FSnapshot::Capture(First, FFactorySimulation::Version);
-	TestEqual(TEXT("Size"), Snapshot.State.Num(), 4 + 8 + 8 + 12 + 12 + 4 + FFactorySimulation::TileCount * 17);
+	TestEqual(TEXT("Size"), Snapshot.State.Num(), SlotsAt + First.GetSlotCount() * SlotSize);
 
 	FFactorySimulation Second(Seed + 9);
 	TestTrue(TEXT("Restores"), Snapshot.Restore(Second, FFactorySimulation::Version));
@@ -264,10 +313,6 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		ExpectRefused(TEXT("A truncated save"), Cut);
 	}
 
-	// Header: tick 4, state 8, inc 8, six counters 24, tile count 4; the tiles follow, 17 bytes each: terrain, building,
-	// direction, owner 2, item, ore 4, plates 4, furnace input, progress and output
-	constexpr int32 TilesAt = 4 + 8 + 8 + 24 + 4;
-	constexpr int32 TileSize = 17;
 	{
 		TArray<uint8> Bad = Good;
 		Bad[4 + 8] = 0; // an even generator increment
@@ -275,34 +320,26 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = Good;
-		Bad[4 + 8 + 8 + 24] = 31; // a smaller world
-		ExpectRefused(TEXT("Another size"), Bad);
+		Bad[SlotCountAt] = 0x01; // more slots than cells, 1025
+		Bad[SlotCountAt + 1] = 0x04;
+		ExpectRefused(TEXT("More slots than cells"), Bad);
 	}
 	{
 		TArray<uint8> Bad = Good;
-		Bad[TilesAt + 0] = 2; // ore that is neither
+		Bad[TerrainAt + 0] = 2; // ore that is neither
 		ExpectRefused(TEXT("Odd terrain"), Bad);
 	}
-	{
-		TArray<uint8> Bad = Good;
-		Bad[TilesAt + 1] = static_cast<uint8>(EBuilding::Count);
-		ExpectRefused(TEXT("An unknown building"), Bad);
-	}
-	{
-		TArray<uint8> Bad = Good;
-		Bad[TilesAt + 2] = static_cast<uint8>(EDirection::Count);
-		ExpectRefused(TEXT("An unknown direction"), Bad);
-	}
 
-	// A fresh world has no buildings, so any building's tile can be edited into the odd states from there
+	// A fresh world has no slots, so any slot can be added to its save in the odd states from there
 	FFactorySimulation Empty(Seed);
 	FByteWriter EmptyWriter;
 	Empty.Save(EmptyWriter);
+	TestEqual(TEXT("A world with nothing built has no slots"), EmptyWriter.Bytes.Num(), SlotsAt);
 	int32 BareTile = -1;
 	int32 OreTile = -1;
 	for (int32 Index = 0; Index < FFactorySimulation::TileCount; ++Index)
 	{
-		const bool bOre = EmptyWriter.Bytes[TilesAt + Index * TileSize] != 0;
+		const bool bOre = EmptyWriter.Bytes[TerrainAt + Index] != 0;
 		if (!bOre && BareTile < 0)
 		{
 			BareTile = Index;
@@ -312,98 +349,183 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 			OreTile = Index;
 		}
 	}
+	const uint8 BeltKind = static_cast<uint8>(EBuilding::Belt);
+	const uint8 ChestKind = static_cast<uint8>(EBuilding::Chest);
+	const uint8 FurnaceKind = static_cast<uint8>(EBuilding::Furnace);
+	const uint8 MinerKind = static_cast<uint8>(EBuilding::Miner);
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 2] = 1; // a direction with nothing to face
-		ExpectRefused(TEXT("A direction on an empty tile"), Bad);
+		const int32 At = AppendSlot(Bad, static_cast<uint8>(EBuilding::Count), BareTile);
+		(void)At;
+		ExpectRefused(TEXT("An unknown building"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 3] = 1; // an owner of nothing
-		ExpectRefused(TEXT("An owner of an empty tile"), Bad);
+		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
+		Bad[At + DirectionAt] = static_cast<uint8>(EDirection::Count);
+		ExpectRefused(TEXT("An unknown direction"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with no ore
+		const int32 At = AppendSlot(Bad, 0, -1);
+		SetFreeHead(Bad, 0);
+		Bad[At + DirectionAt] = 1; // a direction with nothing to face
+		ExpectRefused(TEXT("A direction on a free slot"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, 0, -1);
+		SetFreeHead(Bad, 0);
+		Bad[At + OwnerAt] = 1; // an owner of nothing
+		ExpectRefused(TEXT("An owner of a free slot"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, MinerKind, BareTile); // a miner with no ore
 		ExpectRefused(TEXT("A miner on bare ground"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 5] = 1; // an item with nothing to carry it
-		ExpectRefused(TEXT("An item on bare ground"), Bad);
+		const int32 At = AppendSlot(Bad, 0, -1);
+		SetFreeHead(Bad, 0);
+		Bad[At + ItemAt] = 1; // an item with nothing to carry it
+		ExpectRefused(TEXT("An item in a free slot"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
-		Bad[TilesAt + BareTile * TileSize + 5] = static_cast<uint8>(EItem::Count); // an item that does not exist
+		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
+		Bad[At + ItemAt] = static_cast<uint8>(EItem::Count); // an item that does not exist
 		ExpectRefused(TEXT("An unknown item"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
-		Bad[TilesAt + BareTile * TileSize + 6] = 1; // a stock on a belt
+		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
+		Bad[At + CountAt] = 1; // a stock on a belt
 		ExpectRefused(TEXT("A count outside a chest"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Chest);
-		Bad[TilesAt + BareTile * TileSize + 9] = 0xff; // more than a chest holds
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + CountAt + 3] = 0xff; // more than a chest holds
 		ExpectRefused(TEXT("An overfull chest"), Bad);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		Fine[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
-		Fine[TilesAt + BareTile * TileSize + 5] = static_cast<uint8>(EItem::Ore);
+		const int32 At = AppendSlot(Fine, BeltKind, BareTile);
+		Fine[At + ItemAt] = static_cast<uint8>(EItem::Ore);
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("An item on a belt"), Victim.Load(Reader));
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Belt);
-		Bad[TilesAt + BareTile * TileSize + 10] = 1; // plates on a belt
+		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
+		Bad[At + PlatesAt] = 1; // plates on a belt
 		ExpectRefused(TEXT("Plates outside a chest"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Chest);
-		Bad[TilesAt + BareTile * TileSize + 14] = 1; // ore waiting in a chest
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + InputAt] = 1; // ore waiting in a chest
 		ExpectRefused(TEXT("Furnace state outside a furnace"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
-		Bad[TilesAt + BareTile * TileSize + 14] = FFactorySimulation::FurnaceInputMax + 1;
+		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
+		Bad[At + InputAt] = FFactorySimulation::FurnaceInputMax + 1;
 		ExpectRefused(TEXT("A furnace with too much ore"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
-		Bad[TilesAt + BareTile * TileSize + 15] = FFactorySimulation::SmeltTicks;
+		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
+		Bad[At + ProgressAt] = FFactorySimulation::SmeltTicks;
 		ExpectRefused(TEXT("A batch that has finished but was not collected"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		Bad[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
-		Bad[TilesAt + BareTile * TileSize + 16] = FFactorySimulation::FurnaceOutputMax + 1;
+		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
+		Bad[At + OutputAt] = FFactorySimulation::FurnaceOutputMax + 1;
 		ExpectRefused(TEXT("A furnace with too many plates"), Bad);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		Fine[TilesAt + BareTile * TileSize + 1] = static_cast<uint8>(EBuilding::Furnace);
-		Fine[TilesAt + BareTile * TileSize + 14] = FFactorySimulation::FurnaceInputMax;
-		Fine[TilesAt + BareTile * TileSize + 15] = FFactorySimulation::SmeltTicks - 1;
-		Fine[TilesAt + BareTile * TileSize + 16] = FFactorySimulation::FurnaceOutputMax;
+		const int32 At = AppendSlot(Fine, FurnaceKind, BareTile);
+		Fine[At + InputAt] = FFactorySimulation::FurnaceInputMax;
+		Fine[At + ProgressAt] = FFactorySimulation::SmeltTicks - 1;
+		Fine[At + OutputAt] = FFactorySimulation::FurnaceOutputMax;
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A busy furnace"), Victim.Load(Reader));
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		Fine[TilesAt + OreTile * TileSize + 1] = static_cast<uint8>(EBuilding::Miner); // a miner with ore
+		(void)AppendSlot(Fine, MinerKind, OreTile); // a miner with ore
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A miner on ore"), Victim.Load(Reader));
+	}
+
+	// What makes a slot and the free list agree with each other and with the map
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, BeltKind, BareTile);
+		(void)AppendSlot(Bad, BeltKind, BareTile);
+		ExpectRefused(TEXT("Two structures on one cell"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, BeltKind, FFactorySimulation::TileCount);
+		ExpectRefused(TEXT("A cell off the map"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, BeltKind, BareTile);
+		SetFreeHead(Bad, 0);
+		ExpectRefused(TEXT("A structure on the free list"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
+		Bad[At + NextFreeAt] = 0; // a taken slot with a next free slot
+		Bad[At + NextFreeAt + 1] = 0;
+		Bad[At + NextFreeAt + 2] = 0;
+		Bad[At + NextFreeAt + 3] = 0;
+		ExpectRefused(TEXT("A structure with a next free slot"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, 0, -1);
+		ExpectRefused(TEXT("A free slot that is not on the list"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, 0, -1);
+		SetFreeHead(Bad, 0);
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			Bad[At + NextFreeAt + Index] = 0; // a free list that leads back to itself
+		}
+		ExpectRefused(TEXT("A free list that loops"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		(void)AppendSlot(Bad, 0, -1);
+		SetFreeHead(Bad, 5);
+		ExpectRefused(TEXT("A free list that starts off the slots"), Bad);
+	}
+	{
+		TArray<uint8> Fine = EmptyWriter.Bytes;
+		(void)AppendSlot(Fine, 0, -1);
+		const int32 SecondFree = AppendSlot(Fine, 0, -1);
+		Fine[SecondFree - SlotSize + NextFreeAt] = 1; // slot 0 is followed by slot 1
+		Fine[SecondFree - SlotSize + NextFreeAt + 1] = 0;
+		Fine[SecondFree - SlotSize + NextFreeAt + 2] = 0;
+		Fine[SecondFree - SlotSize + NextFreeAt + 3] = 0;
+		SetFreeHead(Fine, 0);
+		FFactorySimulation Victim(Seed + 1);
+		FByteReader Reader(Fine);
+		TestTrue(TEXT("Two free slots on the list"), Victim.Load(Reader));
+		TestEqual(TEXT("With their slots"), Victim.GetSlotCount(), 2);
 	}
 	return true;
 }
@@ -480,7 +602,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 	}
 
 	{
-		// Two belts face the same free belt: the one with the lower index goes first, the other follows later
+		// Two belts face the same free belt: the one with the lower slot goes first, the other follows later
 		FFactorySimulation Sim(1);
 		const int32 Row = 10;
 		const int32 Column = 10;
@@ -504,6 +626,22 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 	}
 
 	{
+		// Which belt goes first is the order they were built in, not where they stand: the same belts, built the other way round
+		FFactorySimulation Sim(1);
+		const int32 Row = 10;
+		const int32 Column = 10;
+		TestEqual(TEXT("Target"), Sim.Apply(Place(Column, Row, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(Column + 1, Row, Chest, East)), EFactoryResult::Done);
+		TestEqual(TEXT("From the south"), Sim.Apply(Place(Column, Row + 1, Belt, North)), EFactoryResult::Done);
+		TestEqual(TEXT("From the west"), Sim.Apply(Place(Column - 1, Row, Belt, East)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, EItem::Ore));
+		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, EItem::Ore));
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("The south one went, being the first built"), int32(Sim.GetTile(Column, Row + 1).Item), 0);
+		TestEqual(TEXT("The west one waits"), int32(Sim.GetTile(Column - 1, Row).Item), 1);
+	}
+
+	{
 		// Taking a belt down takes its item, and a new belt there starts empty
 		FFactorySimulation Sim(1);
 		TestEqual(TEXT("Belt"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
@@ -522,8 +660,8 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(4, 3, Chest, East)), EFactoryResult::Done);
 		FByteWriter Writer;
 		Sim.Save(Writer);
-		// The chest's count is the last four bytes of its tile; fill it to the limit
-		const int32 ChestAt = 4 + 8 + 8 + 24 + 4 + FFactorySimulation::IndexOf(4, 3) * 17 + 6;
+		// The chest's count is in its slot; fill it to the limit
+		const int32 ChestAt = SlotsAt + Sim.FindAt(4, 3).Index * SlotSize + CountAt;
 		TArray<uint8> Bytes = Writer.Bytes;
 		const uint32 Max = FFactorySimulation::MaxStored;
 		for (int32 Index = 0; Index < 4; ++Index)
@@ -625,6 +763,123 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Place again"), Sim.Apply(Place(X + 1, Y, Furnace, East)), EFactoryResult::Done);
 		const FTile& Fresh = Sim.GetTile(X + 1, Y);
 		TestEqual(TEXT("Empty"), int32(Fresh.Input) + int32(Fresh.Progress) + int32(Fresh.Output), 0);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryEntitiesTest, "DFSim.Core.Factory.Entities", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	const int32 Belt = static_cast<int32>(EBuilding::Belt);
+	const int32 Chest = static_cast<int32>(EBuilding::Chest);
+	const int32 East = static_cast<int32>(EDirection::East);
+
+	{
+		// Slots are given out in order, and an id finds its structure
+		FFactorySimulation Sim(1);
+		TestFalse(TEXT("Nothing stands in a new world"), Sim.FindAt(3, 3).IsValid());
+		TestEqual(TEXT("A"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("B"), Sim.Apply(Place(4, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("C"), Sim.Apply(Place(5, 3, Belt, East)), EFactoryResult::Done);
+		const FEntityId A = Sim.FindAt(3, 3);
+		const FEntityId B = Sim.FindAt(4, 3);
+		const FEntityId C = Sim.FindAt(5, 3);
+		TestEqual(TEXT("First slot"), A.Index, 0);
+		TestEqual(TEXT("Second slot"), B.Index, 1);
+		TestEqual(TEXT("Third slot"), C.Index, 2);
+		TestEqual(TEXT("Three slots"), Sim.GetSlotCount(), 3);
+		TestFalse(TEXT("Nothing on the next cell"), Sim.FindAt(6, 3).IsValid());
+		TestFalse(TEXT("Nothing off the map"), Sim.FindAt(-1, 3).IsValid());
+		TestTrue(TEXT("A stands"), Sim.IsAlive(A));
+		TestFalse(TEXT("An id that was never given out"), Sim.IsAlive(FEntityId()));
+
+		// Taking one down leaves the others where they are, and slots are not given back
+		TestEqual(TEXT("Remove B"), Sim.Apply(Remove(4, 3)), EFactoryResult::Done);
+		TestFalse(TEXT("B is gone"), Sim.IsAlive(B));
+		TestTrue(TEXT("A stands still"), Sim.IsAlive(A));
+		TestTrue(TEXT("C stands still"), Sim.IsAlive(C));
+		TestFalse(TEXT("Nothing on its cell"), Sim.FindAt(4, 3).IsValid());
+		TestEqual(TEXT("Still three slots"), Sim.GetSlotCount(), 3);
+
+		// The next building takes the freed slot with a new generation, so the old id does not reach it
+		TestEqual(TEXT("Place in the slot of B"), Sim.Apply(Place(6, 3, Chest, East)), EFactoryResult::Done);
+		const FEntityId Fresh = Sim.FindAt(6, 3);
+		TestEqual(TEXT("In B's slot"), Fresh.Index, B.Index);
+		TestNotEqual(TEXT("With another generation"), Fresh.Generation, B.Generation);
+		TestTrue(TEXT("The new one stands"), Sim.IsAlive(Fresh));
+		TestFalse(TEXT("The old id is still dead"), Sim.IsAlive(B));
+
+		// The slot freed last is taken first
+		TestEqual(TEXT("Remove A"), Sim.Apply(Remove(3, 3)), EFactoryResult::Done);
+		TestEqual(TEXT("Remove C"), Sim.Apply(Remove(5, 3)), EFactoryResult::Done);
+		TestEqual(TEXT("Place 1"), Sim.Apply(Place(7, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Place 2"), Sim.Apply(Place(8, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Place 3"), Sim.Apply(Place(9, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("C's slot first"), Sim.FindAt(7, 3).Index, C.Index);
+		TestEqual(TEXT("Then A's"), Sim.FindAt(8, 3).Index, A.Index);
+		TestEqual(TEXT("Then a new one"), Sim.FindAt(9, 3).Index, 3);
+		TestEqual(TEXT("Four slots"), Sim.GetSlotCount(), 4);
+		TestEqual(TEXT("The hash follows"), Sim.Hash(), Sim.HashFromScratch());
+
+		// The free list is saved: a copy made from the bytes gives the next building the same slot as the original does
+		TestEqual(TEXT("Free 1"), Sim.Apply(Remove(7, 3)), EFactoryResult::Done);
+		TestEqual(TEXT("Free 2"), Sim.Apply(Remove(8, 3)), EFactoryResult::Done);
+		FByteWriter Writer;
+		Sim.Save(Writer);
+		FFactorySimulation Copy(99);
+		FByteReader Reader(Writer.Bytes);
+		TestTrue(TEXT("Loads"), Copy.Load(Reader));
+		TestEqual(TEXT("The copy hashes alike"), Copy.Hash(), Sim.Hash());
+		TestEqual(TEXT("Place in the original"), Sim.Apply(Place(10, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Place in the copy"), Copy.Apply(Place(10, 3, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("The same slot"), Copy.FindAt(10, 3).Index, Sim.FindAt(10, 3).Index);
+		TestEqual(TEXT("The slot of the structure taken down last"), Sim.FindAt(10, 3).Index, A.Index);
+		TestEqual(TEXT("The same generation"), Copy.FindAt(10, 3).Generation, Sim.FindAt(10, 3).Generation);
+		TestEqual(TEXT("The same state"), Copy.Hash(), Sim.Hash());
+		TestEqual(TEXT("And the copy's hash is right"), Copy.Hash(), Copy.HashFromScratch());
+	}
+
+	{
+		// A structure faces whatever stands ahead of it, whichever of the two was built first: sources before their targets, targets before their sources
+		for (int32 Order = 0; Order < 2; ++Order)
+		{
+			FFactorySimulation Sim(1);
+			if (Order == 0)
+			{
+				TestEqual(TEXT("Belt"), Sim.Apply(Place(5, 10, Belt, East)), EFactoryResult::Done);
+				TestEqual(TEXT("Belt"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
+				TestEqual(TEXT("Chest"), Sim.Apply(Place(7, 10, Chest, East)), EFactoryResult::Done);
+			}
+			else
+			{
+				TestEqual(TEXT("Chest"), Sim.Apply(Place(7, 10, Chest, East)), EFactoryResult::Done);
+				TestEqual(TEXT("Belt"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
+				TestEqual(TEXT("Belt"), Sim.Apply(Place(5, 10, Belt, East)), EFactoryResult::Done);
+			}
+			TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, EItem::Ore));
+			StepTicks(Sim, 9);
+			TestEqual(TEXT("It arrived"), Sim.GetDelivered(), 1u);
+			TestEqual(TEXT("The hash follows"), Sim.Hash(), Sim.HashFromScratch());
+		}
+
+		// A target taken down leaves the belt before it with nowhere to go, and a new one there is found again
+		FFactorySimulation Sim(1);
+		TestEqual(TEXT("Belt"), Sim.Apply(Place(5, 10, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Belt"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
+		TestEqual(TEXT("Chest"), Sim.Apply(Place(7, 10, Chest, East)), EFactoryResult::Done);
+		TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, EItem::Ore));
+		TestEqual(TEXT("Take the middle one down"), Sim.Apply(Remove(6, 10)), EFactoryResult::Done);
+		StepTicks(Sim, 12);
+		TestEqual(TEXT("The item waits"), int32(Sim.GetTile(5, 10).Item), 1);
+		TestEqual(TEXT("Nothing arrived"), Sim.GetDelivered(), 0u);
+		TestEqual(TEXT("Put one back"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
+		StepTicks(Sim, 8);
+		TestEqual(TEXT("Now it arrives"), Sim.GetDelivered(), 1u);
+		TestEqual(TEXT("The hash follows"), Sim.Hash(), Sim.HashFromScratch());
 	}
 	return true;
 }
