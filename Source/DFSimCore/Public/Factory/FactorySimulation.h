@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Hash/IncrementalHash.h"
 #include "Hash/StateHasher.h"
 #include "Lockstep/Simulation.h"
 #include "Random/Pcg32.h"
@@ -111,7 +112,7 @@ namespace DFSim
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 3;
+		static constexpr uint32 Version = 4;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -156,6 +157,7 @@ namespace DFSim
 					}
 				}
 			}
+			TileHash.Reset(TileCount);
 		}
 
 		[[nodiscard]] static bool InBounds(int32 X, int32 Y) { return X >= 0 && X < Width && Y >= 0 && Y < Height; }
@@ -211,6 +213,7 @@ namespace DFSim
 				return false;
 			}
 			Tile.Item = static_cast<uint8>(Item);
+			TileHash.MarkDirty(IndexOf(X, Y));
 			return true;
 		}
 
@@ -250,32 +253,24 @@ namespace DFSim
 			++Tick;
 		}
 
+		// The hash of the state: the counters, and the sum of a hash of each tile. The tiles that changed since the last call are marked as they change, and
+		// only those are hashed (see FIncrementalHash), so the cost follows what happened and not the size of the world. The cache lives in a mutable
+		// member: the result is the same as HashFromScratch, but two calls must not overlap on different threads.
 		[[nodiscard]] uint64 Hash() const override
 		{
-			FStateHasher Hasher;
-			Hasher.AddU32(Tick);
-			Hasher.AddU64(Rng.State);
-			Hasher.AddU64(Rng.Inc);
-			Hasher.AddU32(Placed);
-			Hasher.AddU32(Removed);
-			Hasher.AddU32(Refused);
-			Hasher.AddU32(Mined);
-			Hasher.AddU32(Delivered);
-			Hasher.AddU32(Smelted);
+			const uint64 TileSum = TileHash.Refresh([this](int32 Index) { return HashTile(Index, Tiles[Index]); }, [this](int32 Index) { Prefetch(&Tiles[Index]); });
+			return Combine(TileSum);
+		}
+
+		// The same hash computed over every tile, ignoring and leaving alone the marks: for tests and tools that check the incremental one
+		[[nodiscard]] uint64 HashFromScratch() const
+		{
+			uint64 TileSum = 0;
 			for (int32 Index = 0; Index < Tiles.Num(); ++Index)
 			{
-				Hasher.AddU8(Tiles[Index].Ore);
-				Hasher.AddU8(Tiles[Index].Building);
-				Hasher.AddU8(Tiles[Index].Direction);
-				Hasher.AddU16(Tiles[Index].Owner);
-				Hasher.AddU8(Tiles[Index].Item);
-				Hasher.AddU32(Tiles[Index].Count);
-				Hasher.AddU32(Tiles[Index].Plates);
-				Hasher.AddU8(Tiles[Index].Input);
-				Hasher.AddU8(Tiles[Index].Progress);
-				Hasher.AddU8(Tiles[Index].Output);
+				TileSum += HashTile(Index, Tiles[Index]);
 			}
-			return Hasher.Finish();
+			return Combine(TileSum);
 		}
 
 		[[nodiscard]] uint32 GetTick() const override { return Tick; }
@@ -355,10 +350,40 @@ namespace DFSim
 			Delivered = LoadedDelivered;
 			Smelted = LoadedSmelted;
 			Tiles = LoadedTiles;
+			TileHash.Reset(TileCount);
 			return true;
 		}
 
 	private:
+		// The hash of the counters together with the sum of the tiles' hashes
+		[[nodiscard]] uint64 Combine(uint64 TileSum) const
+		{
+			FStateHasher Hasher;
+			Hasher.AddU32(Tick);
+			Hasher.AddU64(Rng.State);
+			Hasher.AddU64(Rng.Inc);
+			Hasher.AddU32(Placed);
+			Hasher.AddU32(Removed);
+			Hasher.AddU32(Refused);
+			Hasher.AddU32(Mined);
+			Hasher.AddU32(Delivered);
+			Hasher.AddU32(Smelted);
+			Hasher.AddU64(TileSum);
+			return Hasher.Finish();
+		}
+
+		// The hash of one tile and where it is: every field, packed into three words and mixed with four wide multiplies
+		[[nodiscard]] static uint64 HashTile(int32 Index, const FTile& Tile)
+		{
+			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Index)) | static_cast<uint64>(Tile.Ore) << 32 | static_cast<uint64>(Tile.Building) << 40
+				| static_cast<uint64>(Tile.Direction) << 48 | static_cast<uint64>(Tile.Item) << 56;
+			const uint64 Word1 = static_cast<uint64>(Tile.Owner) | static_cast<uint64>(Tile.Input) << 16 | static_cast<uint64>(Tile.Progress) << 24 | static_cast<uint64>(Tile.Output) << 32;
+			const uint64 Word2 = static_cast<uint64>(Tile.Count) | static_cast<uint64>(Tile.Plates) << 32;
+			const uint64 First = FoldedMultiply(Word0 ^ 0xa0761d6478bd642fULL, Word1 ^ 0xe7037ed1a0b428dbULL);
+			const uint64 Second = FoldedMultiply(Word2 ^ 0x8ebc6af09c88c6e3ULL, First ^ 0x589965cc75374cc3ULL);
+			return FoldedMultiply(Second ^ 0x1d8e4e27c47d124fULL, 0xeb44accab455d165ULL);
+		}
+
 		// What a saved tile may hold: known values only, a miner only on ore, an item only on a belt, stock only in a
 		// chest, ore, progress and plates only in a furnace and no more than it can hold, and an empty tile with nothing
 		// but its terrain, so that one state has exactly one set of bytes
@@ -410,7 +435,8 @@ namespace DFSim
 			{
 				return EFactoryResult::BadDirection;
 			}
-			FTile& Tile = Tiles[IndexOf(Command.Args[0], Command.Args[1])];
+			const int32 Index = IndexOf(Command.Args[0], Command.Args[1]);
+			FTile& Tile = Tiles[Index];
 			if (Tile.Building != static_cast<uint8>(EBuilding::None))
 			{
 				return EFactoryResult::Occupied;
@@ -419,6 +445,7 @@ namespace DFSim
 			{
 				return EFactoryResult::NeedsOre;
 			}
+			TileHash.MarkDirty(Index);
 			Tile.Building = static_cast<uint8>(Command.Args[2]);
 			Tile.Direction = static_cast<uint8>(Command.Args[3]);
 			Tile.Owner = Command.Player;
@@ -432,11 +459,13 @@ namespace DFSim
 			{
 				return EFactoryResult::OutOfBounds;
 			}
-			FTile& Tile = Tiles[IndexOf(Command.Args[0], Command.Args[1])];
+			const int32 Index = IndexOf(Command.Args[0], Command.Args[1]);
+			FTile& Tile = Tiles[Index];
 			if (Tile.Building == static_cast<uint8>(EBuilding::None))
 			{
 				return EFactoryResult::Empty;
 			}
+			TileHash.MarkDirty(Index);
 			Tile.Building = static_cast<uint8>(EBuilding::None);
 			Tile.Direction = 0;
 			Tile.Owner = 0;
@@ -485,6 +514,7 @@ namespace DFSim
 		void Give(int32 Target, uint8 Item)
 		{
 			FTile& Tile = Tiles[Target];
+			TileHash.MarkDirty(Target);
 			if (Tile.Building == static_cast<uint8>(EBuilding::Furnace))
 			{
 				++Tile.Input;
@@ -555,7 +585,9 @@ namespace DFSim
 				if (Targets[Move] >= 0)
 				{
 					Tiles[Targets[Move]].Item = Items[Move];
+					TileHash.MarkDirty(Targets[Move]);
 				}
+				TileHash.MarkDirty(Sources[Move]);
 				FTile& From = Tiles[Sources[Move]];
 				if (From.Building == static_cast<uint8>(EBuilding::Belt))
 				{
@@ -585,6 +617,7 @@ namespace DFSim
 				if (IsBelt(Target) && Tiles[Target].Item == 0)
 				{
 					Tiles[Target].Item = Ore;
+					TileHash.MarkDirty(Target);
 					++Mined;
 				}
 				else if (TakesNow(Target, Ore))
@@ -606,6 +639,7 @@ namespace DFSim
 				}
 				if (Tile.Progress > 0)
 				{
+					TileHash.MarkDirty(Index);
 					++Tile.Progress;
 					if (Tile.Progress >= SmeltTicks)
 					{
@@ -617,6 +651,7 @@ namespace DFSim
 				// A batch starts when there is ore and room for its plate
 				if (Tile.Progress == 0 && Tile.Input > 0 && Tile.Output < FurnaceOutputMax)
 				{
+					TileHash.MarkDirty(Index);
 					--Tile.Input;
 					Tile.Progress = 1;
 				}
@@ -624,6 +659,8 @@ namespace DFSim
 		}
 
 		TArray<FTile> Tiles;
+		// The sum of the tiles' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a tile marks it.
+		mutable FIncrementalHash TileHash;
 		FPcg32 Rng;
 		uint32 Tick = 0;
 		uint32 Placed = 0;

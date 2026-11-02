@@ -122,6 +122,10 @@ What the numbers say:
 
 Where it leaves the budget: with a pool, the hash from scratch (loading, desync reports, late join) takes 7 to 30 ms on one thread and 1.9 to 7.2 ms on four, and the checkpoint takes 10 to 35 ms on one thread and 3.7 to 8.8 ms on four with every structure changed four times (12 ms on the erratic E-cores alone). The single-threaded checkpoint already fits the budget; threads are a margin worth taking when a pool exists anyway, and they matter more the busier the machine.
 
+## What the simulation does with it
+
+The factory simulation (`FFactorySimulation`, version 4) now hashes this way: the sum of a wide-multiply hash of each tile, kept with a cached hash per tile and marks for the tiles that changed, refreshed once per `Hash()` call, with `HashFromScratch()` beside it for the tests. The counters stay in the FNV-1a hash. The pieces are in `Hash/IncrementalHash.h`, so a simulation with a world of many structures reuses them. The parallel split is there as `RefreshRange` and is tested, but is not used: 1,024 tiles are far below the 100,000 changed structures where threads pay, so the factory refreshes on one thread. The changed hash made the version go up to 4 and the factory part of `Tools/ReplayTool/golden.txt` new; all six builds of the cross-compiler check agree on it.
+
 ## What this does not tell
 
 - **No console was measured.** An efficiency core on a desktop is not a PS5, an Xbox Series S or a Switch 2, and the memory behavior of a shared-memory console is only imitated. The Switch 2 (ARM, with far less memory bandwidth) may be two to three times slower than the E-core rows; if it stays in scope, the same program has to be built for it and run on a dev kit before the targets are final.
