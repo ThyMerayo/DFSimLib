@@ -186,6 +186,272 @@ namespace
 	}
 
 	volatile uint64_t Sink;
+
+	// The hash of one structure with a wide multiply (a 64 x 64 -> 128 bit product folded to 64 bits): 4 multiplies for the whole record, against the 18 of HashEntity
+	uint64_t Mum(uint64_t A, uint64_t B)
+	{
+		const unsigned __int128 R = static_cast<unsigned __int128>(A) * B;
+		return static_cast<uint64_t>(R) ^ static_cast<uint64_t>(R >> 64);
+	}
+
+	uint64_t HashEntityFast(uint32_t Id, const Entity& E)
+	{
+		const uint64_t W0 = static_cast<uint64_t>(static_cast<uint32_t>(E.X)) << 32 | static_cast<uint32_t>(E.Y);
+		const uint64_t W1 = static_cast<uint64_t>(static_cast<uint32_t>(E.Z)) << 32 | static_cast<uint64_t>(E.Kind) << 16 | static_cast<uint64_t>(E.Rotation) << 8 | E.Owner;
+		const uint64_t W2 = static_cast<uint64_t>(E.Support) << 32 | E.Next;
+		const uint64_t W3 = static_cast<uint64_t>(E.Generation) << 32 | E.Item;
+		const uint64_t W4 = static_cast<uint64_t>(E.Count) << 32 | E.Progress;
+		const uint64_t H =
+			Mum(W0 ^ 0xa0761d6478bd642fULL, W1 ^ 0xe7037ed1a0b428dbULL) ^ Mum(W2 ^ 0x8ebc6af09c88c6e3ULL, W3 ^ 0x589965cc75374cc3ULL) ^ Mum(W4 ^ 0x1d8e4e27c47d124fULL, Id ^ 0xeb44accab455d165ULL);
+		return Mum(H ^ 0x2d358dccaa6c78a5ULL, 0x8bb84b93962eacc9ULL);
+	}
+
+	struct FSlowMix
+	{
+		static uint64_t Hash(uint32_t Id, const Entity& E) { return HashEntity(Id, E); }
+	};
+	struct FFastMix
+	{
+		static uint64_t Hash(uint32_t Id, const Entity& E) { return HashEntityFast(Id, E); }
+	};
+
+	template <typename Mixer> uint64_t HashAll(const std::vector<Entity>& Entities)
+	{
+		uint64_t Sum = 0;
+		for (uint32_t I = 0; I < Entities.size(); ++I)
+		{
+			Sum += Mixer::Hash(I, Entities[I]);
+		}
+		return Sum;
+	}
+
+	constexpr uint32_t BlockSize = 1024; // ids per block for the block-rehash variant
+
+	// The ids that change in a checkpoint interval: either scattered at random, or in runs of 64 consecutive ids (a belt line built in one go)
+	std::vector<uint32_t> MakeDirtyList(uint32_t N, uint32_t K, bool bRuns, Pcg& Rng)
+	{
+		std::vector<uint32_t> List;
+		if (!bRuns)
+		{
+			std::vector<uint32_t> All(N);
+			for (uint32_t I = 0; I < N; ++I)
+			{
+				All[I] = I;
+			}
+			for (uint32_t I = 0; I < K; ++I)
+			{
+				std::swap(All[I], All[I + Rng.Bounded(N - I)]);
+			}
+			List.assign(All.begin(), All.begin() + K);
+		}
+		else
+		{
+			const uint32_t Runs = N / 64;
+			std::vector<uint32_t> Start(Runs);
+			for (uint32_t I = 0; I < Runs; ++I)
+			{
+				Start[I] = I * 64;
+			}
+			for (uint32_t I = 0; I < K / 64 && I < Runs; ++I)
+			{
+				std::swap(Start[I], Start[I + Rng.Bounded(Runs - I)]);
+			}
+			for (uint32_t I = 0; I < K / 64 && I < Runs; ++I)
+			{
+				for (uint32_t Id = Start[I]; Id < Start[I] + 64; ++Id)
+				{
+					List.push_back(Id);
+				}
+			}
+		}
+		return List;
+	}
+
+	// One structure's change in the tick: what the simulation does anyway. Its cache miss belongs to the tick, so every variant is timed with it and the
+	// time of doing only this is taken off, which leaves what the hash adds.
+	inline void Touch(std::vector<Entity>& Entities, const std::vector<uint32_t>& List, size_t I)
+	{
+		if (I + 8 < List.size())
+		{
+			__builtin_prefetch(&Entities[List[I + 8]]);
+		}
+		Entities[List[I]].Progress += 1;
+	}
+
+	// The hash brought up to date for K structures that each changed R times in the interval:
+	//   L0  at every change, in the tick: take the old hash off the sum and put the new one on (two hashes per change)
+	//   L1  mark the structure dirty at the change; at the checkpoint collect the marks in id order and hash each dirty structure once (fetching ahead), against a cached hash
+	//   L2  as L1 but with no cached hash: a block of 1,024 ids with any mark is hashed whole, from scratch, and replaces its share of the sum
+	//   L3  L1 with the wide-multiply hash
+	template <typename Mixer> double TimeL0(World& W, const std::vector<uint32_t>& List, uint32_t R, int Runs)
+	{
+		uint64_t Total = HashAll<Mixer>(W.Entities);
+		const double Ms = Time(Runs, [&] {
+			for (uint32_t Round = 0; Round < R; ++Round)
+			{
+				for (size_t I = 0; I < List.size(); ++I)
+				{
+					if (I + 8 < List.size())
+					{
+						__builtin_prefetch(&W.Entities[List[I + 8]]);
+					}
+					Entity& E = W.Entities[List[I]];
+					Total -= Mixer::Hash(List[I], E);
+					E.Progress += 1;
+					Total += Mixer::Hash(List[I], E);
+				}
+			}
+		});
+		if (Total != HashAll<Mixer>(W.Entities))
+		{
+			std::printf("MISMATCH in L0\n");
+		}
+		return Ms;
+	}
+
+	template <typename Mixer> double TimeL1(World& W, const std::vector<uint32_t>& List, uint32_t R, int Runs)
+	{
+		const uint32_t N = static_cast<uint32_t>(W.Entities.size());
+		std::vector<uint64_t> Cache(N), Bits((N + 63) / 64, 0);
+		std::vector<uint32_t> Ids;
+		Ids.reserve(N);
+		uint64_t Total = 0;
+		for (uint32_t I = 0; I < N; ++I)
+		{
+			Cache[I] = Mixer::Hash(I, W.Entities[I]);
+			Total += Cache[I];
+		}
+		const double Ms = Time(Runs, [&] {
+			for (uint32_t Round = 0; Round < R; ++Round)
+			{
+				for (size_t I = 0; I < List.size(); ++I)
+				{
+					Touch(W.Entities, List, I);
+					Bits[List[I] >> 6] |= 1ULL << (List[I] & 63);
+				}
+			}
+			Ids.clear();
+			for (size_t Word = 0; Word < Bits.size(); ++Word)
+			{
+				uint64_t Set = Bits[Word];
+				Bits[Word] = 0;
+				while (Set)
+				{
+					Ids.push_back(static_cast<uint32_t>(Word * 64 + __builtin_ctzll(Set)));
+					Set &= Set - 1;
+				}
+			}
+			for (size_t I = 0; I < Ids.size(); ++I)
+			{
+				if (I + 8 < Ids.size())
+				{
+					__builtin_prefetch(&W.Entities[Ids[I + 8]]);
+					__builtin_prefetch(&Cache[Ids[I + 8]]);
+				}
+				const uint32_t Id = Ids[I];
+				const uint64_t H = Mixer::Hash(Id, W.Entities[Id]);
+				Total += H - Cache[Id];
+				Cache[Id] = H;
+			}
+		});
+		if (Total != HashAll<Mixer>(W.Entities))
+		{
+			std::printf("MISMATCH in L1\n");
+		}
+		return Ms;
+	}
+
+	template <typename Mixer> double TimeL2(World& W, const std::vector<uint32_t>& List, uint32_t R, int Runs)
+	{
+		const uint32_t N = static_cast<uint32_t>(W.Entities.size());
+		const uint32_t Blocks = (N + BlockSize - 1) / BlockSize;
+		std::vector<uint64_t> BlockSum(Blocks, 0);
+		std::vector<uint8_t> Marked(Blocks, 0);
+		uint64_t Total = 0;
+		for (uint32_t I = 0; I < N; ++I)
+		{
+			BlockSum[I / BlockSize] += Mixer::Hash(I, W.Entities[I]);
+		}
+		for (uint32_t B = 0; B < Blocks; ++B)
+		{
+			Total += BlockSum[B];
+		}
+		const double Ms = Time(Runs, [&] {
+			for (uint32_t Round = 0; Round < R; ++Round)
+			{
+				for (size_t I = 0; I < List.size(); ++I)
+				{
+					Touch(W.Entities, List, I);
+					Marked[List[I] / BlockSize] = 1;
+				}
+			}
+			for (uint32_t B = 0; B < Blocks; ++B)
+			{
+				if (!Marked[B])
+				{
+					continue;
+				}
+				Marked[B] = 0;
+				uint64_t Sum = 0;
+				const uint32_t End = std::min(N, (B + 1) * BlockSize);
+				for (uint32_t Id = B * BlockSize; Id < End; ++Id)
+				{
+					Sum += Mixer::Hash(Id, W.Entities[Id]);
+				}
+				Total += Sum - BlockSum[B];
+				BlockSum[B] = Sum;
+			}
+		});
+		if (Total != HashAll<Mixer>(W.Entities))
+		{
+			std::printf("MISMATCH in L2\n");
+		}
+		return Ms;
+	}
+
+	void HashLadder(World& W, int Runs)
+	{
+		const uint32_t N = static_cast<uint32_t>(W.Entities.size());
+		std::printf("hash from scratch: %.1f ms with the 18-multiply mix, %.1f ms with the wide-multiply mix\n", Time(Runs, [&] { Sink = HashAll<FSlowMix>(W.Entities); }),
+			Time(Runs, [&] { Sink = HashAll<FFastMix>(W.Entities); }));
+		std::printf("hash overhead per checkpoint interval, ms (ns per dirty structure), K structures each changed R times:\n");
+		std::printf("%9s %-9s %2s | %-18s | %-18s | %-18s | %-18s\n", "K dirty", "pattern", "R", "L0 delta per change", "L1 marks + cache", "L2 block rehash", "L3 = L1, wide mix");
+		Pcg Rng;
+		for (const uint32_t K : { 10000u, 100000u, 1000000u })
+		{
+			if (K > N)
+			{
+				continue;
+			}
+			for (const bool bRuns : { false, true })
+			{
+				const std::vector<uint32_t> List = MakeDirtyList(N, K, bRuns, Rng);
+				const uint32_t Count = static_cast<uint32_t>(List.size());
+				for (const uint32_t R : { 1u, 4u })
+				{
+					const double Touch0 = Time(Runs, [&] {
+						for (uint32_t Round = 0; Round < R; ++Round)
+						{
+							for (size_t I = 0; I < List.size(); ++I)
+							{
+								Touch(W.Entities, List, I);
+							}
+						}
+					});
+					const double L0 = TimeL0<FSlowMix>(W, List, R, Runs) - Touch0;
+					const double L1 = TimeL1<FSlowMix>(W, List, R, Runs) - Touch0;
+					const double L2 = TimeL2<FSlowMix>(W, List, R, Runs) - Touch0;
+					const double L3 = TimeL1<FFastMix>(W, List, R, Runs) - Touch0;
+					auto Cell = [&](double Ms) {
+						char Buffer[48];
+						std::snprintf(Buffer, sizeof(Buffer), "%7.2f (%5.1f)", Ms, Ms * 1e6 / Count);
+						return std::string(Buffer);
+					};
+					std::printf("%9u %-9s %2u | %-18s | %-18s | %-18s | %-18s\n", Count, bRuns ? "runs of 64" : "scattered", R, Cell(L0).c_str(), Cell(L1).c_str(), Cell(L2).c_str(), Cell(L3).c_str());
+				}
+			}
+		}
+	}
 } // namespace
 
 int main(int Argc, char** Argv)
@@ -250,50 +516,8 @@ int main(int Argc, char** Argv)
 			std::printf("tick, %7u active structures: %8.3f ms  (%5.1f ns each)\n", K, Ms, Ms * 1e6 / K);
 		}
 
-		// 3. The hash: all 1M from scratch (on load and on a late join), and the incremental update for K changed structures (remove old, add new)
-		{
-			uint64_t Total = 0;
-			const double Full = Time(Runs, [&] {
-				uint64_t Sum = 0;
-				for (uint32_t I = 0; I < N; ++I)
-				{
-					Sum += HashEntity(I, W.Entities[I]);
-				}
-				Total = Sum;
-				Sink = Sum;
-			});
-			std::printf("hash, all from scratch: %.1f ms (%.1f ns each)\n", Full, Full * 1e6 / N);
-			Pcg Rng;
-			for (const bool bPrefetch : { false, true })
-				for (const uint32_t K : { 1000u, 10000u, 100000u, 1000000u })
-				{
-					if (K > N)
-					{
-						continue;
-					}
-					std::vector<uint32_t> Changed(K);
-					for (uint32_t I = 0; I < K; ++I)
-					{
-						Changed[I] = Rng.Bounded(N);
-					}
-					const double Inc = Time(Runs, [&] {
-						uint64_t Sum = Total;
-						for (uint32_t I = 0; I < K; ++I)
-						{
-							if (bPrefetch && I + 8 < K)
-							{
-								__builtin_prefetch(&W.Entities[Changed[I + 8]]);
-							}
-							Entity& E = W.Entities[Changed[I]];
-							Sum -= HashEntity(Changed[I], E);
-							E.Progress += 1;
-							Sum += HashEntity(Changed[I], E);
-						}
-						Sink = Sum;
-					});
-					std::printf("hash, incremental%s, %6u changed: %7.3f ms (%.1f ns each)\n", bPrefetch ? " + prefetch" : "", K, Inc, Inc * 1e6 / K);
-				}
-		}
+		// 3. The hash: from scratch (on load and on a late join), and brought up to date after the changes of a checkpoint interval, in four ways
+		HashLadder(W, Runs);
 
 		// 4. Snapshot: write all records as bytes (the same fields, packed), then read them back and rebuild the chunk index
 		{
