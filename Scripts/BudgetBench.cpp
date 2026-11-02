@@ -10,10 +10,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -452,6 +455,268 @@ namespace
 			}
 		}
 	}
+	std::vector<int> HashThreads = { 1, 2, 4, 8 };
+	bool bParallelOnly = false;
+
+	// A pool of worker threads that sleep between jobs, as an engine's task system has: they are created once, and a job only wakes them. Run(Parts, Body)
+	// calls Body(Part, Parts) for every Part, the caller being Part 0 and the first Parts - 1 workers the others, and returns when all are done.
+	class FWorkerPool
+	{
+	public:
+		explicit FWorkerPool(int Workers)
+		{
+			for (int Index = 0; Index < Workers; ++Index)
+			{
+				Threads.emplace_back([this, Index] { Work(Index + 1); });
+			}
+		}
+
+		~FWorkerPool()
+		{
+			{
+				std::lock_guard<std::mutex> Lock(Mutex);
+				bQuit = true;
+			}
+			Wake.notify_all();
+			for (auto& Thread : Threads)
+			{
+				Thread.join();
+			}
+		}
+
+		void Run(int Parts, const std::function<void(int, int)>& Body)
+		{
+			Parts = std::min(Parts, static_cast<int>(Threads.size()) + 1);
+			if (Parts > 1)
+			{
+				{
+					std::lock_guard<std::mutex> Lock(Mutex);
+					Job = &Body;
+					JobParts = Parts;
+					Pending = Parts - 1;
+					++Generation;
+				}
+				Wake.notify_all();
+			}
+			Body(0, Parts);
+			if (Parts > 1)
+			{
+				std::unique_lock<std::mutex> Lock(Mutex);
+				Done.wait(Lock, [this] { return Pending == 0; });
+			}
+		}
+
+	private:
+		void Work(int Part)
+		{
+			uint64_t Seen = 0;
+			for (;;)
+			{
+				const std::function<void(int, int)>* Mine = nullptr;
+				int Parts = 0;
+				{
+					std::unique_lock<std::mutex> Lock(Mutex);
+					Wake.wait(Lock, [&] { return bQuit || Generation != Seen; });
+					if (bQuit)
+					{
+						return;
+					}
+					Seen = Generation;
+					Mine = Job;
+					Parts = JobParts;
+				}
+				if (Part < Parts)
+				{
+					(*Mine)(Part, Parts);
+					std::lock_guard<std::mutex> Lock(Mutex);
+					if (--Pending == 0)
+					{
+						Done.notify_one();
+					}
+				}
+			}
+		}
+
+		std::vector<std::thread> Threads;
+		std::mutex Mutex;
+		std::condition_variable Wake, Done;
+		const std::function<void(int, int)>* Job = nullptr;
+		int JobParts = 0;
+		int Pending = 0;
+		uint64_t Generation = 0;
+		bool bQuit = false;
+	};
+
+	FWorkerPool* Pool = nullptr;
+
+	void Parallel(int Parts, const std::function<void(int, int)>& Body)
+	{
+		if (Parts > 1 && Pool)
+		{
+			Pool->Run(Parts, Body);
+		}
+		else
+		{
+			Body(0, 1);
+		}
+	}
+
+	template <typename Mixer> uint64_t HashAllParallel(const std::vector<Entity>& Entities, int Threads)
+	{
+		std::vector<uint64_t> Partial(Threads, 0);
+		Parallel(Threads, [&](int Part, int Parts) {
+			const size_t Begin = Entities.size() * Part / Parts, End = Entities.size() * (Part + 1) / Parts;
+			uint64_t Sum = 0;
+			for (size_t I = Begin; I < End; ++I)
+			{
+				Sum += Mixer::Hash(static_cast<uint32_t>(I), Entities[I]);
+			}
+			Partial[Part] = Sum;
+		});
+		uint64_t Total = 0;
+		for (uint64_t Sum : Partial)
+		{
+			Total += Sum;
+		}
+		return Total;
+	}
+
+	// The checkpoint of L1 (marks and a cached hash), with the marks split by id range over Threads threads. Each thread collects the marks of its own range of
+	// the bitset, hashes those structures with a prefetch against their cached hashes, and the partial sums are added. The sum does not depend on the split.
+	template <typename Mixer> double TimeL1Parallel(World& W, const std::vector<uint32_t>& List, uint32_t R, int Runs, int Threads)
+	{
+		const uint32_t N = static_cast<uint32_t>(W.Entities.size());
+		std::vector<uint64_t> Cache(N), Bits((N + 63) / 64, 0);
+		uint64_t Total = 0;
+		for (uint32_t I = 0; I < N; ++I)
+		{
+			Cache[I] = Mixer::Hash(I, W.Entities[I]);
+			Total += Cache[I];
+		}
+		std::vector<uint64_t> Partial(Threads);
+		std::vector<double> Times;
+		for (int Run = 0; Run < Runs; ++Run)
+		{
+			// The tick's touch and mark of each change, not timed here
+			for (uint32_t Round = 0; Round < R; ++Round)
+			{
+				for (size_t I = 0; I < List.size(); ++I)
+				{
+					Touch(W.Entities, List, I);
+					Bits[List[I] >> 6] |= 1ULL << (List[I] & 63);
+				}
+			}
+			const auto Start = Clock::now();
+			Parallel(Threads, [&](int Part, int Parts) {
+				const size_t Begin = Bits.size() * Part / Parts, End = Bits.size() * (Part + 1) / Parts;
+				std::vector<uint32_t> Ids;
+				for (size_t Word = Begin; Word < End; ++Word)
+				{
+					uint64_t Set = Bits[Word];
+					Bits[Word] = 0;
+					while (Set)
+					{
+						Ids.push_back(static_cast<uint32_t>(Word * 64 + __builtin_ctzll(Set)));
+						Set &= Set - 1;
+					}
+				}
+				uint64_t Sum = 0;
+				for (size_t I = 0; I < Ids.size(); ++I)
+				{
+					if (I + 8 < Ids.size())
+					{
+						__builtin_prefetch(&W.Entities[Ids[I + 8]]);
+						__builtin_prefetch(&Cache[Ids[I + 8]]);
+					}
+					const uint64_t H = Mixer::Hash(Ids[I], W.Entities[Ids[I]]);
+					Sum += H - Cache[Ids[I]];
+					Cache[Ids[I]] = H;
+				}
+				Partial[Part] = Sum;
+			});
+			for (uint64_t Sum : Partial)
+			{
+				Total += Sum;
+			}
+			Times.push_back(MsSince(Start));
+		}
+		const double Ms = Median(Times);
+		if (Total != HashAll<Mixer>(W.Entities))
+		{
+			std::printf("MISMATCH in parallel L1 with %d threads\n", Threads);
+		}
+		return Ms;
+	}
+
+	void ParallelHashLadder(World& W, int Runs)
+	{
+		int MostThreads = 1;
+		for (int T : HashThreads)
+		{
+			MostThreads = std::max(MostThreads, T);
+		}
+		FWorkerPool WorkerPool(MostThreads - 1);
+		Pool = &WorkerPool;
+		std::printf("hash from scratch, ms (speedup over 1 thread), by threads:\n");
+		std::printf("%-22s", "");
+		for (int T : HashThreads)
+		{
+			std::printf(" | %2d thread%s     ", T, T == 1 ? " " : "s");
+		}
+		std::printf("\n");
+		auto Row = [&](const char* Name, auto&& Measure) {
+			std::printf("%-22s", Name);
+			double One = 0;
+			for (int T : HashThreads)
+			{
+				const double Ms = Measure(T);
+				One = One == 0 ? Ms : One;
+				std::printf(" | %7.2f (%4.1fx)", Ms, One / Ms);
+			}
+			std::printf("\n");
+		};
+		Row("18-multiply mix", [&](int T) { return Time(Runs, [&] { Sink = HashAllParallel<FSlowMix>(W.Entities, T); }); });
+		Row("wide-multiply mix", [&](int T) { return Time(Runs, [&] { Sink = HashAllParallel<FFastMix>(W.Entities, T); }); });
+
+		std::printf("hash overhead per checkpoint (L1, marks and a cached hash), ms (speedup over 1 thread), K structures each changed R times:\n");
+		Pcg Rng;
+		for (const uint32_t K : { 100000u, 1000000u })
+		{
+			for (const bool bRuns : { false, true })
+			{
+				const std::vector<uint32_t> List = MakeDirtyList(static_cast<uint32_t>(W.Entities.size()), K, bRuns, Rng);
+				const uint32_t R = 4;
+				// The tick's touch and mark of each change, which the checkpoint does not include (and which stays on the tick's thread)
+				std::vector<uint64_t> Bits((W.Entities.size() + 63) / 64, 0);
+				const double TouchOnly = Time(Runs, [&] {
+					for (uint32_t Round = 0; Round < R; ++Round)
+					{
+						for (size_t I = 0; I < List.size(); ++I)
+						{
+							Touch(W.Entities, List, I);
+						}
+					}
+				});
+				const double TouchAndMark = Time(Runs, [&] {
+					for (uint32_t Round = 0; Round < R; ++Round)
+					{
+						for (size_t I = 0; I < List.size(); ++I)
+						{
+							Touch(W.Entities, List, I);
+							Bits[List[I] >> 6] |= 1ULL << (List[I] & 63);
+						}
+					}
+				});
+				std::printf("%zu %s: the tick's touch of %u changes takes %.2f ms, with the mark of each %.2f ms (marking adds %.2f ms, on the tick's own thread)\n", List.size(),
+					bRuns ? "runs" : "scattered", static_cast<unsigned>(R * List.size()), TouchOnly, TouchAndMark, TouchAndMark - TouchOnly);
+				char Name[64];
+				std::snprintf(Name, sizeof(Name), "%zu %s, slow", List.size(), bRuns ? "runs" : "scattered");
+				Row(Name, [&](int T) { return TimeL1Parallel<FSlowMix>(W, List, R, Runs, T); });
+				std::snprintf(Name, sizeof(Name), "%zu %s, wide", List.size(), bRuns ? "runs" : "scattered");
+				Row(Name, [&](int T) { return TimeL1Parallel<FFastMix>(W, List, R, Runs, T); });
+			}
+		}
+	}
 } // namespace
 
 int main(int Argc, char** Argv)
@@ -473,6 +738,24 @@ int main(int Argc, char** Argv)
 		{
 			Runs = std::atoi(Argv[I + 1]);
 		}
+		else if (!std::strcmp(Argv[I], "--threads"))
+		{
+			// the thread counts of the parallel hash, such as 1,2,4,8
+			HashThreads.clear();
+			for (const char* C = Argv[I + 1]; *C;)
+			{
+				HashThreads.push_back(std::atoi(C));
+				while (*C && *C != ',')
+				{
+					++C;
+				}
+				C += *C ? 1 : 0;
+			}
+		}
+		else if (!std::strcmp(Argv[I], "--parallel-only"))
+		{
+			bParallelOnly = std::atoi(Argv[I + 1]) != 0;
+		}
 	}
 	std::vector<std::thread> Noisy;
 	for (int I = 0; I < NoiseThreads; ++I)
@@ -491,6 +774,14 @@ int main(int Argc, char** Argv)
 	{
 		World W = MakeWorld(N, bShuffled);
 		std::printf("\n== ids %s ==\n", bShuffled ? "shuffled (worst case for the cache)" : "in building order");
+		if (bParallelOnly)
+		{
+			if (bShuffled)
+			{
+				ParallelHashLadder(W, Runs);
+			}
+			continue;
+		}
 
 		// 2. The active set: K structures updated in a tick, picked at random. ms per tick, and ns per structure
 		for (const uint32_t K : { 1000u, 10000u, 50000u, 100000u, 250000u, 1000000u })
@@ -518,6 +809,10 @@ int main(int Argc, char** Argv)
 
 		// 3. The hash: from scratch (on load and on a late join), and brought up to date after the changes of a checkpoint interval, in four ways
 		HashLadder(W, Runs);
+		if (bShuffled)
+		{
+			ParallelHashLadder(W, Runs);
+		}
 
 		// 4. Snapshot: write all records as bytes (the same fields, packed), then read them back and rebuild the chunk index
 		{
