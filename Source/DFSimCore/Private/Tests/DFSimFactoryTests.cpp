@@ -629,4 +629,95 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryHashTest, "DFSim.Core.Factory.Hash", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryHashTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	// The hash that follows the changes must be the one made from scratch, after every tick of games with every kind of change in them: building and
+	// removing, items on belts, ore going into chests and furnaces, smelting, and a world loaded from a save
+	{
+		FFactorySimulation Idle(3);
+		TestEqual(TEXT("A new world"), Idle.Hash(), Idle.HashFromScratch());
+	}
+
+	for (const uint64 Seed : { 5ULL, 6ULL, 31337ULL })
+	{
+		const FReplay Replay = RecordFactoryReplay(Seed, 1500, 100, 4);
+		FFactorySimulation Sim(Seed);
+		int32 Next = 0;
+		int32 Checked = 0;
+		for (uint32 Tick = 0; Tick < Replay.TickCount; ++Tick)
+		{
+			const int32 Begin = Next;
+			while (Next < Replay.Commands.Num() && Replay.Commands[Next].Tick == Tick)
+			{
+				++Next;
+			}
+			Sim.Step(Replay.Commands.GetData() + Begin, Next - Begin);
+			// Asked every tick, and every few ticks to let changes pile up between two questions
+			if (Tick % 7 == 0 || Tick % 3 != 0)
+			{
+				if (Sim.Hash() != Sim.HashFromScratch())
+				{
+					AddError(FString::Printf(TEXT("Seed %llu, tick %u: the hash that follows the changes is not the one made from scratch"), Seed, Tick));
+					return false;
+				}
+				++Checked;
+			}
+		}
+		TestTrue(TEXT("Checked often"), Checked > 1000);
+		TestEqual(TEXT("At the end"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	{
+		// A line with a miner, belts, a furnace and a chest moves items, fills and smelts
+		FFactorySimulation Sim(1);
+		int32 X = 0, Y = 0;
+		if (!TestTrue(TEXT("Built"), BuildLine(Sim, 3, EBuilding::Furnace, X, Y)))
+		{
+			return false;
+		}
+		TestTrue(TEXT("A chest after the furnace"), Sim.Apply(Place(X + 5, Y, static_cast<int32>(EBuilding::Belt), static_cast<int32>(EDirection::East))) == EFactoryResult::Done);
+		TestTrue(TEXT("A chest"), Sim.Apply(Place(X + 6, Y, static_cast<int32>(EBuilding::Chest), 0)) == EFactoryResult::Done);
+		for (int32 Tick = 0; Tick < 600; ++Tick)
+		{
+			Sim.Step(nullptr, 0);
+			if (Sim.Hash() != Sim.HashFromScratch())
+			{
+				AddError(FString::Printf(TEXT("The line, tick %d: the hash differs from the one made from scratch"), Tick));
+				return false;
+			}
+		}
+		TestTrue(TEXT("Plates reached the chest"), Sim.GetDelivered() > 0);
+
+		// Saved and loaded into another world: the loaded one hashes alike, and goes on alike
+		FByteWriter Writer;
+		Sim.Save(Writer);
+		FFactorySimulation Loaded(99);
+		(void)Loaded.Hash();
+		FByteReader Reader(Writer.Bytes);
+		TestTrue(TEXT("Loads"), Loaded.Load(Reader));
+		TestEqual(TEXT("Loaded world, its own hash"), Loaded.Hash(), Loaded.HashFromScratch());
+		TestEqual(TEXT("Loaded world, the saved one's hash"), Loaded.Hash(), Sim.Hash());
+		for (int32 Tick = 0; Tick < 100; ++Tick)
+		{
+			Sim.Step(nullptr, 0);
+			Loaded.Step(nullptr, 0);
+		}
+		TestEqual(TEXT("They go on alike"), Loaded.Hash(), Sim.Hash());
+		TestEqual(TEXT("And the loaded one's hash is still right"), Loaded.Hash(), Loaded.HashFromScratch());
+
+		// An item put on a belt directly is a change too
+		FFactorySimulation Belts(2);
+		TestTrue(TEXT("Belt"), Belts.Apply(Place(4, 4, static_cast<int32>(EBuilding::Belt), 0)) == EFactoryResult::Done);
+		(void)Belts.Hash();
+		TestTrue(TEXT("Inject"), Belts.Inject(4, 4, EItem::Ore));
+		TestEqual(TEXT("After Inject"), Belts.Hash(), Belts.HashFromScratch());
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
