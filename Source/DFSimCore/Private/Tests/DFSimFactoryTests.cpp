@@ -66,25 +66,26 @@ namespace DFSim::Tests
 	}
 
 	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the hash of the content 8, the head of the free list 4, the number of slots 4; then the
-	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the id of the kind 2, direction, owner 2, item,
-	// ore 4, plates 4, furnace input, progress and output
+	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the id of the kind 2, direction, owner 2, the id of
+	// the item on a belt 2, the stacks (the id of the item 2 and how many 2, StackCount of them: the most the base content's storages have), furnace input,
+	// progress and output
 	constexpr int32 ContentHashAt = 4 + 8 + 8 + 24;
 	constexpr int32 FreeHeadAt = ContentHashAt + 8;
 	constexpr int32 SlotCountAt = FreeHeadAt + 4;
 	constexpr int32 TerrainAt = SlotCountAt + 4;
 	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
-	constexpr int32 SlotSize = 29;
+	constexpr int32 StackCount = 8;
+	constexpr int32 SlotSize = 4 + 4 + 4 + 2 + 1 + 2 + 2 + StackCount * 4 + 3;
 	constexpr int32 CellAt = 4;
 	constexpr int32 NextFreeAt = 8;
 	constexpr int32 KindAt = 12;
 	constexpr int32 DirectionAt = 14;
 	constexpr int32 OwnerAt = 15;
 	constexpr int32 ItemAt = 17;
-	constexpr int32 CountAt = 18;
-	constexpr int32 PlatesAt = 22;
-	constexpr int32 InputAt = 26;
-	constexpr int32 ProgressAt = 27;
-	constexpr int32 OutputAt = 28;
+	constexpr int32 StacksAt = 19;
+	constexpr int32 InputAt = StacksAt + StackCount * 4;
+	constexpr int32 ProgressAt = InputAt + 1;
+	constexpr int32 OutputAt = InputAt + 2;
 
 	// What the base content says of the furnace and the chest: what the tests of limits compare with
 	FProducerParams FurnaceParams()
@@ -93,10 +94,9 @@ namespace DFSim::Tests
 		return Content.GetProducer(Content.GetDef(static_cast<uint32>(EBuilding::Furnace)));
 	}
 
-	uint32 ChestCapacity()
+	uint32 OreStackSize()
 	{
-		const FContent Content = FContent::MakeBase();
-		return Content.GetStorage(Content.GetDef(static_cast<uint32>(EBuilding::Chest))).Capacity;
+		return FContent::MakeBase().GetItem(static_cast<uint32>(EItem::Ore)).StackSize;
 	}
 
 	// Adds a slot to the bytes of a world, with the kind and cell given, no next free slot and nothing else, and returns where it starts. Each call counts
@@ -414,14 +414,61 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
-		Bad[At + CountAt] = 1; // a stock on a belt
-		ExpectRefused(TEXT("A count outside a chest"), Bad);
+		Bad[At + StacksAt] = static_cast<uint8>(EItem::Ore); // a stack of ore on a belt
+		Bad[At + StacksAt + 2] = 1;
+		ExpectRefused(TEXT("A stack outside a chest"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
-		Bad[At + CountAt + 3] = 0xff; // more than a chest holds
-		ExpectRefused(TEXT("An overfull chest"), Bad);
+		Bad[At + StacksAt] = static_cast<uint8>(EItem::Ore);
+		Bad[At + StacksAt + 2] = static_cast<uint8>(OreStackSize() + 1); // more than a stack holds
+		ExpectRefused(TEXT("An overfull stack"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + StacksAt + 2] = 5; // some of no item
+		ExpectRefused(TEXT("A count of nothing"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + StacksAt] = static_cast<uint8>(EItem::Ore); // an ore stack that holds none
+		ExpectRefused(TEXT("An item with no count"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + StacksAt] = 9; // an item the content does not have
+		Bad[At + StacksAt + 2] = 1;
+		ExpectRefused(TEXT("An unknown item in a stack"), Bad);
+	}
+	{
+		TArray<uint8> Bad = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Bad, ChestKind, BareTile);
+		Bad[At + StacksAt + 4] = static_cast<uint8>(EItem::Ore); // a stack after an empty one
+		Bad[At + StacksAt + 6] = 1;
+		ExpectRefused(TEXT("A stack after an empty one"), Bad);
+	}
+	{
+		TArray<uint8> Fine = EmptyWriter.Bytes;
+		const int32 At = AppendSlot(Fine, ChestKind, BareTile);
+		Fine[At + StacksAt] = static_cast<uint8>(EItem::Ore);
+		Fine[At + StacksAt + 2] = static_cast<uint8>(OreStackSize());
+		Fine[At + StacksAt + 4] = static_cast<uint8>(EItem::Plate);
+		Fine[At + StacksAt + 6] = 3;
+		FFactorySimulation Victim(Seed + 1);
+		FByteReader Reader(Fine);
+		TestTrue(TEXT("A chest with two stacks"), Victim.Load(Reader));
+		int32 ChestX = 0;
+		int32 ChestY = 0;
+		TestEqual(TEXT("One slot"), Victim.GetSlotCount(), 1);
+		ChestX = BareTile % FFactorySimulation::Width;
+		ChestY = BareTile / FFactorySimulation::Width;
+		TestEqual(TEXT("Ore in it"), Victim.GetStored(ChestX, ChestY, static_cast<uint32>(EItem::Ore)), OreStackSize());
+		TestEqual(TEXT("Plates in it"), Victim.GetStored(ChestX, ChestY, static_cast<uint32>(EItem::Plate)), 3u);
+		TestEqual(TEXT("All of it"), Victim.GetTile(ChestX, ChestY).Stored, OreStackSize() + 3u);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
@@ -434,8 +481,8 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
-		Bad[At + PlatesAt] = 1; // plates on a belt
-		ExpectRefused(TEXT("Plates outside a chest"), Bad);
+		Bad[At + ItemAt + 1] = 1; // an item id of 256, which is none
+		ExpectRefused(TEXT("An item that is not one"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
@@ -569,7 +616,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Not there yet"), Sim.GetDelivered(), 0u);
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("Delivered in tick 12"), Sim.GetDelivered(), 1u);
-		TestEqual(TEXT("Into the chest"), Sim.GetTile(X + 4, Y).Count, 1u);
+		TestEqual(TEXT("Into the chest"), Sim.GetStored(X + 4, Y, static_cast<uint32>(EItem::Ore)), 1u);
 
 		// Ore is put out at 0, 16, ..., 160 and takes 12 ticks: ten have arrived, the last is on its way
 		StepTicks(Sim, 161 - 13);
@@ -601,7 +648,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		for (int32 Index = 0; Index < 3; ++Index)
 		{
 			TestEqual(TEXT("Belt"), Sim.Apply(Place(5 + Index, Row, Belt, East)), EFactoryResult::Done);
-			TestTrue(TEXT("Loaded"), Sim.Inject(5 + Index, Row, EItem::Ore));
+			TestTrue(TEXT("Loaded"), Sim.Inject(5 + Index, Row, static_cast<uint32>(EItem::Ore)));
 		}
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(8, Row, Chest, East)), EFactoryResult::Done);
 		StepTicks(Sim, 1);
@@ -624,8 +671,8 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(Column + 1, Row, Chest, East)), EFactoryResult::Done);
 		TestEqual(TEXT("From the west"), Sim.Apply(Place(Column - 1, Row, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("From the south"), Sim.Apply(Place(Column, Row + 1, Belt, North)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, EItem::Ore));
-		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, EItem::Ore));
+		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, static_cast<uint32>(EItem::Ore)));
+		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, static_cast<uint32>(EItem::Ore)));
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("The west one went"), int32(Sim.GetTile(Column - 1, Row).Item), 0);
 		TestEqual(TEXT("The south one waits"), int32(Sim.GetTile(Column, Row + 1).Item), 1);
@@ -648,8 +695,8 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(Column + 1, Row, Chest, East)), EFactoryResult::Done);
 		TestEqual(TEXT("From the south"), Sim.Apply(Place(Column, Row + 1, Belt, North)), EFactoryResult::Done);
 		TestEqual(TEXT("From the west"), Sim.Apply(Place(Column - 1, Row, Belt, East)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, EItem::Ore));
-		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, EItem::Ore));
+		TestTrue(TEXT("Loaded west"), Sim.Inject(Column - 1, Row, static_cast<uint32>(EItem::Ore)));
+		TestTrue(TEXT("Loaded south"), Sim.Inject(Column, Row + 1, static_cast<uint32>(EItem::Ore)));
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("The south one went, being the first built"), int32(Sim.GetTile(Column, Row + 1).Item), 0);
 		TestEqual(TEXT("The west one waits"), int32(Sim.GetTile(Column - 1, Row).Item), 1);
@@ -659,9 +706,9 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		// Taking a belt down takes its item, and a new belt there starts empty
 		FFactorySimulation Sim(1);
 		TestEqual(TEXT("Belt"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, EItem::Ore));
-		TestFalse(TEXT("Not twice"), Sim.Inject(3, 3, EItem::Ore));
-		TestFalse(TEXT("Not on nothing"), Sim.Inject(4, 4, EItem::Ore));
+		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, static_cast<uint32>(EItem::Ore)));
+		TestFalse(TEXT("Not twice"), Sim.Inject(3, 3, static_cast<uint32>(EItem::Ore)));
+		TestFalse(TEXT("Not on nothing"), Sim.Inject(4, 4, static_cast<uint32>(EItem::Ore)));
 		TestEqual(TEXT("Remove"), Sim.Apply(Remove(3, 3)), EFactoryResult::Done);
 		TestEqual(TEXT("Belt again"), Sim.Apply(Place(3, 3, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Empty"), int32(Sim.GetTile(3, 3).Item), 0);
@@ -674,17 +721,19 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(4, 3, Chest, East)), EFactoryResult::Done);
 		FByteWriter Writer;
 		Sim.Save(Writer);
-		// The chest's count is in its slot; fill it to the limit
-		const int32 ChestAt = SlotsAt + Sim.FindAt(4, 3).Index * SlotSize + CountAt;
+		// The chest's stacks are in its slot; fill every one of them to the limit
+		const int32 ChestAt = SlotsAt + Sim.FindAt(4, 3).Index * SlotSize + StacksAt;
 		TArray<uint8> Bytes = Writer.Bytes;
-		const uint32 Max = ChestCapacity();
-		for (int32 Index = 0; Index < 4; ++Index)
+		const uint32 Max = OreStackSize();
+		for (int32 Stack = 0; Stack < StackCount; ++Stack)
 		{
-			Bytes[ChestAt + Index] = static_cast<uint8>(Max >> (8 * Index));
+			Bytes[ChestAt + Stack * 4] = static_cast<uint8>(EItem::Ore);
+			Bytes[ChestAt + Stack * 4 + 2] = static_cast<uint8>(Max);
+			Bytes[ChestAt + Stack * 4 + 3] = static_cast<uint8>(Max >> 8);
 		}
 		FByteReader Reader(Bytes);
 		TestTrue(TEXT("A full chest loads"), Sim.Load(Reader));
-		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, EItem::Ore));
+		TestTrue(TEXT("Loaded"), Sim.Inject(3, 3, static_cast<uint32>(EItem::Ore)));
 		StepTicks(Sim, 20);
 		TestEqual(TEXT("Nothing went in"), Sim.GetDelivered(), 0u);
 		TestEqual(TEXT("The item waits"), int32(Sim.GetTile(3, 3).Item), 1);
@@ -713,7 +762,7 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Furnace"), Sim.Apply(Place(6, Row, Furnace, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Belt out"), Sim.Apply(Place(7, Row, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(8, Row, Chest, East)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded"), Sim.Inject(5, Row, EItem::Ore));
+		TestTrue(TEXT("Loaded"), Sim.Inject(5, Row, static_cast<uint32>(EItem::Ore)));
 
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("The furnace took the ore and started"), int32(Sim.GetTile(6, Row).Progress), 1);
@@ -728,8 +777,8 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("It left in tick 32"), int32(Sim.GetTile(6, Row).Output), 0);
 		TestEqual(TEXT("Onto the belt as a plate"), int32(Sim.GetTile(7, Row).Item), int32(EItem::Plate));
 		StepTicks(Sim, 4);
-		TestEqual(TEXT("Into the chest, as a plate"), Sim.GetTile(8, Row).Plates, 1u);
-		TestEqual(TEXT("No ore there"), Sim.GetTile(8, Row).Count, 0u);
+		TestEqual(TEXT("Into the chest, as a plate"), Sim.GetStored(8, Row, static_cast<uint32>(EItem::Plate)), 1u);
+		TestEqual(TEXT("No ore there"), Sim.GetStored(8, Row, static_cast<uint32>(EItem::Ore)), 0u);
 		TestEqual(TEXT("Delivered"), Sim.GetDelivered(), 1u);
 	}
 
@@ -738,7 +787,7 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		FFactorySimulation Sim(1);
 		TestEqual(TEXT("Belt"), Sim.Apply(Place(5, Row, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Furnace"), Sim.Apply(Place(6, Row, Furnace, East)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded with a plate"), Sim.Inject(5, Row, EItem::Plate));
+		TestTrue(TEXT("Loaded with a plate"), Sim.Inject(5, Row, static_cast<uint32>(EItem::Plate)));
 		StepTicks(Sim, 40);
 		TestEqual(TEXT("Still on the belt"), int32(Sim.GetTile(5, Row).Item), int32(EItem::Plate));
 		TestEqual(TEXT("Nothing taken"), int32(Sim.GetTile(6, Row).Input) + int32(Sim.GetTile(6, Row).Progress), 0);
@@ -874,7 +923,7 @@ bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("Belt"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
 				TestEqual(TEXT("Belt"), Sim.Apply(Place(5, 10, Belt, East)), EFactoryResult::Done);
 			}
-			TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, EItem::Ore));
+			TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, static_cast<uint32>(EItem::Ore)));
 			StepTicks(Sim, 9);
 			TestEqual(TEXT("It arrived"), Sim.GetDelivered(), 1u);
 			TestEqual(TEXT("The hash follows"), Sim.Hash(), Sim.HashFromScratch());
@@ -885,7 +934,7 @@ bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Belt"), Sim.Apply(Place(5, 10, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Belt"), Sim.Apply(Place(6, 10, Belt, East)), EFactoryResult::Done);
 		TestEqual(TEXT("Chest"), Sim.Apply(Place(7, 10, Chest, East)), EFactoryResult::Done);
-		TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, EItem::Ore));
+		TestTrue(TEXT("Loaded"), Sim.Inject(5, 10, static_cast<uint32>(EItem::Ore)));
 		TestEqual(TEXT("Take the middle one down"), Sim.Apply(Remove(6, 10)), EFactoryResult::Done);
 		StepTicks(Sim, 12);
 		TestEqual(TEXT("The item waits"), int32(Sim.GetTile(5, 10).Item), 1);
@@ -983,7 +1032,7 @@ bool FDFSimFactoryHashTest::RunTest(const FString& Parameters)
 		FFactorySimulation Belts(2);
 		TestTrue(TEXT("Belt"), Belts.Apply(Place(4, 4, static_cast<int32>(EBuilding::Belt), 0)) == EFactoryResult::Done);
 		(void)Belts.Hash();
-		TestTrue(TEXT("Inject"), Belts.Inject(4, 4, EItem::Ore));
+		TestTrue(TEXT("Inject"), Belts.Inject(4, 4, static_cast<uint32>(EItem::Ore)));
 		TestEqual(TEXT("After Inject"), Belts.Hash(), Belts.HashFromScratch());
 	}
 	return true;
