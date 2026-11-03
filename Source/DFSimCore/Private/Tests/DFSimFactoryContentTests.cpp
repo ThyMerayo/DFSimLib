@@ -28,10 +28,39 @@ namespace DFSim::Tests::ContentTests
 	constexpr int32 SlowBeltId = 7;
 	constexpr int32 PairChest = 7;
 	constexpr int32 PairChestId = 8;
+	constexpr int32 Pipe = 8;
+
+	// A kind of structure that is the machine in a row of the table
+	FStructureDef KindOf(uint16 Id, int32 Row, bool bRequiresOre = false)
+	{
+		FStructureDef Def;
+		Def.Id = Id;
+		Def.Machine = static_cast<ParamRow>(Row);
+		Def.bRequiresOre = bRequiresOre;
+		return Def;
+	}
+
+	// A machine that holds one item and hands it on, as a belt does
+	FMachineParams RelayMachine(uint8 Interval, uint8 Limit)
+	{
+		FMachineParams Machine;
+		Machine.InputSlots = 1;
+		Machine.InputLimit = Limit;
+		Machine.HandOnInterval = Interval;
+		return Machine;
+	}
+
+	// A machine that keeps what it takes in, as a chest does
+	FMachineParams StoreMachine(uint8 Slots)
+	{
+		FMachineParams Machine;
+		Machine.InputSlots = Slots;
+		return Machine;
+	}
 
 	// Content that is not the base: ore that stacks to two and plates to three, a belt that moves every tick, a chest with one stack, a miner that works every
-	// second tick, a producer that turns plates into ore in three ticks, a chest with four stacks, a belt as slow as the base one, with an id that is not its
-	// index, and a chest with two stacks
+	// second tick, a machine that turns plates into ore in three ticks, a chest with four stacks, a belt as slow as the base one, with an id that is not its
+	// index, a chest with two stacks, and a pipe that holds up to five of anything, which is more than a stack does
 	FContent MakeCustom()
 	{
 		FContent Content;
@@ -43,63 +72,39 @@ namespace DFSim::Tests::ContentTests
 		PlateDef.Id = PlateId;
 		PlateDef.StackSize = 3;
 		(void)Content.AddItem(PlateDef);
-		FConduitParams FastParams;
-		FastParams.Interval = 1;
-		const int32 Fast = Content.AddConduit(FastParams);
-		FConduitParams SlowParams;
-		SlowParams.Interval = 4;
-		const int32 Slow = Content.AddConduit(SlowParams);
-		FStorageParams SmallParams;
-		SmallParams.Slots = 1;
-		const int32 Small = Content.AddStorage(SmallParams);
-		FStorageParams BigParams;
-		BigParams.Slots = 4;
-		const int32 Big = Content.AddStorage(BigParams);
-		FStorageParams PairParams;
-		PairParams.Slots = 2;
-		const int32 Pair = Content.AddStorage(PairParams);
-		FProducerParams CrusherParams;
-		CrusherParams.Input = static_cast<uint16>(PlateItem);
-		CrusherParams.Output = static_cast<uint16>(OreItem);
-		CrusherParams.Ticks = 3;
-		CrusherParams.InputMax = 2;
-		CrusherParams.OutputMax = 1;
-		CrusherParams.OutputInterval = 1;
-		const int32 Crush = Content.AddProducer(CrusherParams);
-		FMinerParams DrillParams;
-		DrillParams.Item = static_cast<uint16>(OreItem);
-		DrillParams.Interval = 2;
-		const int32 Drill = Content.AddMiner(DrillParams);
 
-		FStructureDef Def;
-		Def.Id = 1;
-		Def.Conduit = static_cast<int16>(Fast);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = 2;
-		Def.Storage = static_cast<int16>(Small);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = 3;
-		Def.bRequiresOre = true;
-		Def.Miner = static_cast<int16>(Drill);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = 4;
-		Def.Producer = static_cast<int16>(Crush);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = 5;
-		Def.Storage = static_cast<int16>(Big);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = SlowBeltId;
-		Def.Conduit = static_cast<int16>(Slow);
-		(void)Content.AddKind(Def);
-		Def = FStructureDef();
-		Def.Id = 8;
-		Def.Storage = static_cast<int16>(Pair);
-		(void)Content.AddKind(Def);
+		const int32 Fast = Content.AddMachine(RelayMachine(1, 1));
+		const int32 Small = Content.AddMachine(StoreMachine(1));
+		FMachineParams DrillMachine;
+		DrillMachine.OutputItem = static_cast<ItemIndex>(OreItem);
+		DrillMachine.OutputSlots = 1;
+		DrillMachine.OutputLimit = 1;
+		DrillMachine.Ticks = 2;
+		DrillMachine.HandOnInterval = 1;
+		const int32 Drill = Content.AddMachine(DrillMachine);
+		FMachineParams CrusherMachine;
+		CrusherMachine.InputItem = static_cast<ItemIndex>(PlateItem);
+		CrusherMachine.InputSlots = 1;
+		CrusherMachine.InputLimit = 2;
+		CrusherMachine.OutputItem = static_cast<ItemIndex>(OreItem);
+		CrusherMachine.OutputSlots = 1;
+		CrusherMachine.OutputLimit = 1;
+		CrusherMachine.Ticks = 3;
+		CrusherMachine.HandOnInterval = 1;
+		const int32 Crush = Content.AddMachine(CrusherMachine);
+		const int32 Big = Content.AddMachine(StoreMachine(4));
+		const int32 Slow = Content.AddMachine(RelayMachine(4, 1));
+		const int32 Pair = Content.AddMachine(StoreMachine(2));
+		const int32 Wide = Content.AddMachine(RelayMachine(1, 5));
+
+		(void)Content.AddKind(KindOf(1, Fast));
+		(void)Content.AddKind(KindOf(2, Small));
+		(void)Content.AddKind(KindOf(3, Drill, true));
+		(void)Content.AddKind(KindOf(4, Crush));
+		(void)Content.AddKind(KindOf(5, Big));
+		(void)Content.AddKind(KindOf(SlowBeltId, Slow));
+		(void)Content.AddKind(KindOf(PairChestId, Pair));
+		(void)Content.AddKind(KindOf(9, Wide));
 		return Content;
 	}
 
@@ -163,24 +168,6 @@ namespace DFSim::Tests::ContentTests
 		}
 	}
 
-	FStructureDef OnlyConduit()
-	{
-		FStructureDef Def;
-		Def.Id = 1;
-		Def.Conduit = 0;
-		return Def;
-	}
-
-	FContent WithConduit(uint8 Interval)
-	{
-		FContent Content;
-		FConduitParams Params;
-		Params.Interval = Interval;
-		(void)Content.AddConduit(Params);
-		(void)Content.AddKind(OnlyConduit());
-		return Content;
-	}
-
 	// The items of the base content, for tables that need some
 	void AddBaseItems(FContent& Content)
 	{
@@ -192,60 +179,44 @@ namespace DFSim::Tests::ContentTests
 		(void)Content.AddItem(Plate);
 	}
 
-	FContent WithStorage(uint8 Slots)
-	{
-		FContent Content;
-		FStorageParams Params;
-		Params.Slots = Slots;
-		(void)Content.AddStorage(Params);
-		FStructureDef Def;
-		Def.Id = 1;
-		Def.Storage = 0;
-		(void)Content.AddKind(Def);
-		return Content;
-	}
-
-	FContent WithProducer(const FProducerParams& Params)
+	// A table of the base items, the machine given and one kind that is it
+	FContent WithMachine(const FMachineParams& Machine)
 	{
 		FContent Content;
 		AddBaseItems(Content);
-		(void)Content.AddProducer(Params);
-		FStructureDef Def;
-		Def.Id = 1;
-		Def.Producer = 0;
-		(void)Content.AddKind(Def);
+		(void)Content.AddMachine(Machine);
+		(void)Content.AddKind(KindOf(1, 0));
 		return Content;
 	}
 
-	FContent WithMiner(const FMinerParams& Params)
+	// A machine that works: takes ore and makes plates in two ticks, as a furnace does
+	FMachineParams FineWorker()
 	{
-		FContent Content;
-		AddBaseItems(Content);
-		(void)Content.AddMiner(Params);
-		FStructureDef Def;
-		Def.Id = 1;
-		Def.Miner = 0;
-		(void)Content.AddKind(Def);
-		return Content;
+		FMachineParams Machine;
+		Machine.InputItem = static_cast<ItemIndex>(EItem::Ore);
+		Machine.InputSlots = 1;
+		Machine.OutputItem = static_cast<ItemIndex>(EItem::Plate);
+		Machine.OutputSlots = 1;
+		Machine.Ticks = 2;
+		Machine.HandOnInterval = 1;
+		return Machine;
 	}
 
-	FProducerParams FineProducer()
+	// A machine that makes ore out of nothing, as a miner does
+	FMachineParams FineSource()
 	{
-		FProducerParams Params;
-		Params.Input = static_cast<ItemIndex>(EItem::Ore);
-		Params.Output = static_cast<ItemIndex>(EItem::Plate);
-		Params.Ticks = 2;
-		Params.InputMax = 1;
-		Params.OutputMax = 1;
-		Params.OutputInterval = 1;
-		return Params;
+		FMachineParams Machine;
+		Machine.OutputItem = static_cast<ItemIndex>(EItem::Ore);
+		Machine.OutputSlots = 1;
+		Machine.Ticks = 2;
+		Machine.HandOnInterval = 1;
+		return Machine;
 	}
 
-	// Where the first slot of a save starts, and where its kind is
+	// Where the first slot of a save starts, and where its kind and its first stack are
 	constexpr int32 FirstSlotAt = 4 + 8 + 8 + 24 + 8 + 4 + 4 + FFactorySimulation::TileCount;
 	constexpr int32 KindOffset = 12;
-	// The item on a belt, in two bytes, comes after the owner
-	constexpr int32 BeltItemOffset = 17;
+	constexpr int32 FirstStackOffset = 17;
 } // namespace DFSim::Tests::ContentTests
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentTest, "DFSim.Core.Factory.Content", DFSIM_CONTENT_TEST_FLAGS)
@@ -269,7 +240,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("0 is not an item"), !Base.IsItem(0));
 	TestTrue(TEXT("Nor one past the end"), !Base.IsItem(static_cast<uint32>(EItem::Count)));
 	TestEqual(TEXT("No item has id 0"), Base.FindItemById(0), 0u);
-	TestEqual(TEXT("The most stacks is the chest's"), Base.MaxStorageSlots(), 8);
+	TestEqual(TEXT("The most stacks is the chest's"), Base.MaxStacks(), 8);
 	for (uint32 Kind = 1; Kind < static_cast<uint32>(EBuilding::Count); ++Kind)
 	{
 		TestTrue(TEXT("Is a kind"), Base.IsKind(Kind));
@@ -282,10 +253,29 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Nor an id that is not there"), Base.FindById(static_cast<uint32>(EBuilding::Count)), 0u);
 	TestTrue(TEXT("Only a miner needs ore"), Base.GetDef(static_cast<uint32>(EBuilding::Miner)).bRequiresOre && !Base.GetDef(static_cast<uint32>(EBuilding::Belt)).bRequiresOre);
 
+	// What the machines of the base content are, said by their numbers: a belt hands on what it takes, a miner makes from nothing, a furnace makes from an input,
+	// a chest keeps
+	{
+		const FMachineParams& Belt = Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Belt)));
+		const FMachineParams& Miner = Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Miner)));
+		const FMachineParams& Furnace = Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Furnace)));
+		const FMachineParams& Chest = Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Chest)));
+		TestTrue(TEXT("A belt is a relay"), Belt.IsRelay() && !Belt.IsStore());
+		TestTrue(TEXT("A chest is a store"), Chest.IsStore() && !Chest.IsRelay());
+		TestTrue(TEXT("A miner and a furnace are neither"), !Miner.IsRelay() && !Miner.IsStore() && !Furnace.IsRelay() && !Furnace.IsStore());
+		TestEqual(TEXT("A miner has no input"), static_cast<int32>(Miner.InputSlots), 0);
+		TestEqual(TEXT("A furnace takes ore"), static_cast<uint32>(Furnace.InputItem), static_cast<uint32>(EItem::Ore));
+		TestEqual(TEXT("And makes plates"), static_cast<uint32>(Furnace.OutputItem), static_cast<uint32>(EItem::Plate));
+		TestEqual(TEXT("A belt's one stack holds one"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Belt.InputLimit)), 1);
+		TestEqual(TEXT("A chest's holds the stack size"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Chest.InputLimit)), 100);
+		TestEqual(TEXT("No limit goes past the stack size"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), 250)), 100);
+	}
+
 	// The hash is the same for the same table and changes with any parameter
 	TestEqual(TEXT("Same table, same hash"), Base.Hash(), FContent::MakeBase().Hash());
-	TestTrue(TEXT("Another interval, another hash"), WithConduit(4).Hash() != WithConduit(5).Hash());
-	TestTrue(TEXT("Another number of stacks, another hash"), WithStorage(10).Hash() != WithStorage(11).Hash());
+	TestTrue(TEXT("Another interval, another hash"), WithMachine(RelayMachine(4, 1)).Hash() != WithMachine(RelayMachine(5, 1)).Hash());
+	TestTrue(TEXT("Another number of stacks, another hash"), WithMachine(StoreMachine(10)).Hash() != WithMachine(StoreMachine(11)).Hash());
+	TestTrue(TEXT("Another table, another hash"), Base.Hash() != MakeCustom().Hash());
 	{
 		FContent Other = MakeCustom();
 		FContent Same = MakeCustom();
@@ -295,151 +285,141 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		(void)Same.AddItem(Extra);
 		TestTrue(TEXT("Another item, another hash"), Other.Hash() != Same.Hash());
 	}
-	TestTrue(TEXT("Another table, another hash"), Base.Hash() != MakeCustom().Hash());
 
 	// What a table must be to be accepted
 	TestEqual(TEXT("Custom content is valid"), MakeCustom().Validate(), EContentError::None);
 	TestEqual(TEXT("No kinds"), FContent().Validate(), EContentError::NoKinds);
 	{
-		FContent Content = WithConduit(1);
+		FContent Content = WithMachine(StoreMachine(1));
 		FItemDef Item;
 		Item.Id = 0;
 		(void)Content.AddItem(Item);
 		TestEqual(TEXT("An item with id 0"), Content.Validate(), EContentError::BadItem);
 	}
 	{
-		FContent Content = WithConduit(1);
+		FContent Content = WithMachine(StoreMachine(1));
+		FItemDef Item;
+		Item.Id = 1;
+		(void)Content.AddItem(Item);
+		TestEqual(TEXT("An item id that goes down"), Content.Validate(), EContentError::BadItem);
+	}
+	{
+		FContent Content;
 		FItemDef Item;
 		Item.Id = 5;
 		(void)Content.AddItem(Item);
+		(void)Content.AddMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("An item"), Content.Validate(), EContentError::None);
 		(void)Content.AddItem(Item);
 		TestEqual(TEXT("The same item id twice"), Content.Validate(), EContentError::BadItem);
 	}
 	{
-		FContent Content = WithConduit(1);
+		FContent Content;
 		FItemDef Item;
 		Item.Id = 5;
 		Item.StackSize = 0;
 		(void)Content.AddItem(Item);
+		(void)Content.AddMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("A stack that holds nothing"), Content.Validate(), EContentError::BadItem);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 0;
-		(void)Content.AddKind(Def);
+		FContent Content = WithMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(0, 0));
 		TestEqual(TEXT("An id of 0"), Content.Validate(), EContentError::BadId);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 1;
-		(void)Content.AddKind(Def);
+		FContent Content = WithMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("The same id twice"), Content.Validate(), EContentError::IdsNotAscending);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 0xffff;
-		(void)Content.AddKind(Def);
-		Def.Id = 2;
-		(void)Content.AddKind(Def);
+		FContent Content;
+		(void)Content.AddMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(0xffff, 0));
+		(void)Content.AddKind(KindOf(2, 0));
 		TestEqual(TEXT("Ids that go down"), Content.Validate(), EContentError::IdsNotAscending);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 2;
-		Def.Storage = 0; // there is no storage table
-		(void)Content.AddKind(Def);
-		TestEqual(TEXT("A parameter row that is not there"), Content.Validate(), EContentError::BadReference);
+		FContent Content = WithMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(2, 1)); // there is no row 1
+		TestEqual(TEXT("A machine row that is not there"), Content.Validate(), EContentError::BadReference);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 2;
-		Def.Conduit = -2;
-		(void)Content.AddKind(Def);
-		TestEqual(TEXT("A negative index that is not the none"), Content.Validate(), EContentError::BadReference);
+		FContent Content = WithMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(2, -2));
+		TestEqual(TEXT("A negative row that is not the none"), Content.Validate(), EContentError::BadReference);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStructureDef Def;
-		Def.Id = 2;
-		(void)Content.AddKind(Def);
-		TestEqual(TEXT("A kind with no components"), Content.Validate(), EContentError::NoComponents);
+		FContent Content = WithMachine(StoreMachine(1));
+		(void)Content.AddKind(KindOf(2, -1));
+		TestEqual(TEXT("A kind with no machine"), Content.Validate(), EContentError::NoMachine);
+	}
+
+	// What a machine must be to be accepted
+	TestEqual(TEXT("A relay"), WithMachine(RelayMachine(1, 1)).Validate(), EContentError::None);
+	TestEqual(TEXT("A relay with no limit"), WithMachine(RelayMachine(4, 0)).Validate(), EContentError::None);
+	TestEqual(TEXT("A store"), WithMachine(StoreMachine(1)).Validate(), EContentError::None);
+	TestEqual(TEXT("A worker"), WithMachine(FineWorker()).Validate(), EContentError::None);
+	TestEqual(TEXT("A source"), WithMachine(FineSource()).Validate(), EContentError::None);
+	TestEqual(TEXT("A machine that holds nothing"), WithMachine(FMachineParams()).Validate(), EContentError::BadParameter);
+	{
+		FMachineParams Machine = StoreMachine(1);
+		Machine.InputItem = 3; // there are two items
+		TestEqual(TEXT("An input item that does not exist"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = StoreMachine(1);
+		Machine.InputItem = static_cast<ItemIndex>(EItem::Ore);
+		TestEqual(TEXT("A store of one item"), WithMachine(Machine).Validate(), EContentError::None);
+		Machine = RelayMachine(1, 1);
+		Machine.OutputItem = static_cast<ItemIndex>(EItem::Ore); // an output item and no output
+		TestEqual(TEXT("An output item with no output stacks"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = StoreMachine(1);
+		Machine.InputSlots = 0;
+		Machine.InputLimit = 3; // a limit and no stacks
+		Machine.OutputSlots = 1;
+		TestEqual(TEXT("An input limit with no input stacks"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = StoreMachine(1);
+		Machine.OutputSlots = 1; // output stacks, but nothing is made to put in them
+		TestEqual(TEXT("Output stacks of a machine that does no work"), WithMachine(Machine).Validate(), EContentError::BadParameter);
 	}
 	{
-		FContent Content = WithConduit(1);
-		FStorageParams Storage;
-		(void)Content.AddStorage(Storage);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 2;
-		Def.Storage = 0;
-		(void)Content.AddKind(Def);
-		TestEqual(TEXT("A conduit that is also a storage"), Content.Validate(), EContentError::BadCombination);
-	}
-	{
-		FContent Content = WithConduit(1);
-		AddBaseItems(Content);
-		FMinerParams Miner;
-		Miner.Item = static_cast<ItemIndex>(EItem::Ore);
-		(void)Content.AddMiner(Miner);
-		FStructureDef Def = OnlyConduit();
-		Def.Id = 2;
-		Def.Miner = 0;
-		(void)Content.AddKind(Def);
-		TestEqual(TEXT("A miner that is also a conduit is fine"), Content.Validate(), EContentError::None);
-	}
-	TestEqual(TEXT("A conduit that never moves"), WithConduit(0).Validate(), EContentError::BadParameter);
-	TestEqual(TEXT("A storage with no stacks"), WithStorage(0).Validate(), EContentError::BadParameter);
-	TestEqual(TEXT("A fine producer"), WithProducer(FineProducer()).Validate(), EContentError::None);
-	{
-		FProducerParams Params = FineProducer();
-		Params.Input = 0;
-		TestEqual(TEXT("A producer that takes nothing"), WithProducer(Params).Validate(), EContentError::BadParameter);
-		Params = FineProducer();
-		Params.Output = 3;
-		TestEqual(TEXT("A producer that makes an item that does not exist"), WithProducer(Params).Validate(), EContentError::BadParameter);
-		Params = FineProducer();
-		Params.Ticks = 1;
-		TestEqual(TEXT("A batch of one tick, which progress cannot count"), WithProducer(Params).Validate(), EContentError::BadParameter);
-		Params = FineProducer();
-		Params.InputMax = 0;
-		TestEqual(TEXT("A producer that holds no input"), WithProducer(Params).Validate(), EContentError::BadParameter);
-		Params = FineProducer();
-		Params.OutputMax = 0;
-		TestEqual(TEXT("A producer that holds no output"), WithProducer(Params).Validate(), EContentError::BadParameter);
-		Params = FineProducer();
-		Params.OutputInterval = 0;
-		TestEqual(TEXT("A producer that never hands on"), WithProducer(Params).Validate(), EContentError::BadParameter);
-	}
-	{
-		FMinerParams Params;
-		Params.Item = static_cast<ItemIndex>(EItem::Ore);
-		Params.Interval = 1;
-		TestEqual(TEXT("A fine miner"), WithMiner(Params).Validate(), EContentError::None);
-		Params.Interval = 0;
-		TestEqual(TEXT("A miner that never works"), WithMiner(Params).Validate(), EContentError::BadParameter);
-		Params.Interval = 1;
-		Params.Item = 0;
-		TestEqual(TEXT("A miner of nothing"), WithMiner(Params).Validate(), EContentError::BadParameter);
+		FMachineParams Machine = FineWorker();
+		Machine.Ticks = 1;
+		TestEqual(TEXT("A batch of one tick, which progress cannot count"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = FineWorker();
+		Machine.OutputSlots = 0;
+		Machine.OutputItem = 0;
+		TestEqual(TEXT("Work that makes nothing"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = FineWorker();
+		Machine.OutputItem = 0;
+		TestEqual(TEXT("Work that makes no item in particular"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = FineWorker();
+		Machine.InputItem = 0;
+		TestEqual(TEXT("Work that takes no item in particular"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = FineWorker();
+		Machine.OutputItem = 3;
+		TestEqual(TEXT("Work that makes an item that does not exist"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = FineWorker();
+		Machine.HandOnInterval = 0;
+		TestEqual(TEXT("A worker that never hands on is fine, it just fills up"), WithMachine(Machine).Validate(), EContentError::None);
 	}
 
 	// The runtime index is the position, and the id is what the table says
 	const FContent Custom = MakeCustom();
-	TestEqual(TEXT("Seven kinds"), Custom.Num(), PairChest);
+	TestEqual(TEXT("Eight kinds"), Custom.Num(), Pipe);
 	TestEqual(TEXT("Two items, with ids that are not their indices"), Custom.NumItems(), 2);
 	TestEqual(TEXT("Ore has the index 1"), Custom.FindItemById(OreId), OreItem);
 	TestEqual(TEXT("Plates the index 2"), Custom.FindItemById(PlateId), PlateItem);
 	TestEqual(TEXT("Id 1 is no item"), Custom.FindItemById(1), 0u);
 	TestEqual(TEXT("Ore stacks to two"), static_cast<int32>(Custom.GetItem(OreItem).StackSize), 2);
 	TestEqual(TEXT("Plates to three"), static_cast<int32>(Custom.GetItem(PlateItem).StackSize), 3);
-	TestEqual(TEXT("The most stacks is the big chest's"), Custom.MaxStorageSlots(), 4);
-	TestEqual(TEXT("The last has the index 6"), Custom.FindById(SlowBeltId), static_cast<uint32>(SlowBelt));
+	TestEqual(TEXT("The most stacks is the big chest's"), Custom.MaxStacks(), 4);
+	TestEqual(TEXT("The slow belt has the index 6"), Custom.FindById(SlowBeltId), static_cast<uint32>(SlowBelt));
 	TestEqual(TEXT("And the id 7"), static_cast<int32>(Custom.GetDef(SlowBelt).Id), SlowBeltId);
 	TestEqual(TEXT("Id 6 is nothing"), Custom.FindById(6), 0u);
+	TestEqual(TEXT("A limit beyond the stack size is the stack size"), static_cast<int32>(Custom.StackLimit(static_cast<ItemIndex>(OreItem), 5)), 2);
+	TestEqual(TEXT("Under it, the limit"), static_cast<int32>(Custom.StackLimit(static_cast<ItemIndex>(PlateItem), 2)), 2);
 	return true;
 }
 
@@ -450,7 +430,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 	using namespace DFSim;
 	using namespace DFSim::Tests::ContentTests;
 
-	// A conduit that moves every tick takes an item along three belts to a chest in three ticks; the base belt, which moves every fourth, has not
+	// A relay that hands on every tick takes an item along three belts to a chest in three ticks; the base belt, which moves every fourth, has not
 	{
 		FFactorySimulation Fast(1, MakeCustom());
 		int32 X = 0;
@@ -461,7 +441,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("A fast belt"), Fast.Apply(PlaceKind(X + Offset, Y, FastBelt)), EFactoryResult::Done);
 		}
 		TestEqual(TEXT("A chest"), Fast.Apply(PlaceKind(X + 3, Y, BigChest)), EFactoryResult::Done);
-		TestTrue(TEXT("An item on the first"), Fast.Inject(X, Y, static_cast<uint32>(EItem::Ore)));
+		TestTrue(TEXT("An item on the first"), Fast.Inject(X, Y, OreItem));
 		StepTicks(Fast, 3);
 		TestEqual(TEXT("Delivered in three ticks"), Fast.GetDelivered(), 1u);
 		TestEqual(TEXT("To the chest"), Fast.GetStored(X + 3, Y, OreItem), 1u);
@@ -490,11 +470,11 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("A small chest"), Sim.Apply(PlaceKind(X + 1, Y, SmallChest)), EFactoryResult::Done);
 		for (int32 Round = 0; Round < 3; ++Round)
 		{
-			TestTrue(TEXT("An item on the belt"), Sim.Inject(X, Y, static_cast<uint32>(EItem::Ore)));
+			TestTrue(TEXT("An item on the belt"), Sim.Inject(X, Y, OreItem));
 			StepTicks(Sim, 1);
 		}
 		TestEqual(TEXT("It took two"), Sim.GetStored(X + 1, Y, OreItem), 2u);
-		TestEqual(TEXT("The third waits on the belt"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(EItem::Ore));
+		TestEqual(TEXT("The third waits on the belt"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(OreItem));
 		StepTicks(Sim, 5);
 		TestEqual(TEXT("And is not taken later"), Sim.GetStored(X + 1, Y, OreItem), 2u);
 		TestEqual(TEXT("Nor does a plate fit in the one stack"), Sim.GetStored(X + 1, Y, PlateItem), 0u);
@@ -534,7 +514,31 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("The third ore waits, for the plate's stack is not for ore"), static_cast<int32>(Mixed.GetTile(X, Y).Item), static_cast<int32>(OreItem));
 	}
 
-	// A miner that works every second tick puts out four in eight; the base miner, every sixteenth, one
+	// A relay can hold several items, as many as its limit and the stack size of each item allow
+	{
+		FFactorySimulation Sim(1, MakeCustom());
+		int32 X = 0;
+		int32 Y = 0;
+		TestTrue(TEXT("A bare run"), FindBareRun(Sim, 1, X, Y));
+		TestEqual(TEXT("A pipe"), Sim.Apply(PlaceKind(X, Y, Pipe)), EFactoryResult::Done);
+		TestTrue(TEXT("An ore"), Sim.Inject(X, Y, OreItem));
+		TestTrue(TEXT("Another, for an ore stacks to two"), Sim.Inject(X, Y, OreItem));
+		TestFalse(TEXT("Not a third, though the limit is five"), Sim.Inject(X, Y, OreItem));
+		TestFalse(TEXT("Nor a plate, the only stack being ore's"), Sim.Inject(X, Y, PlateItem));
+		TestEqual(TEXT("Two on the belt"), Sim.CountItemsOnBelts(), 2);
+		TestEqual(TEXT("And the tile says ore"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(OreItem));
+
+		FFactorySimulation Plates(1, MakeCustom());
+		TestEqual(TEXT("A pipe"), Plates.Apply(PlaceKind(X, Y, Pipe)), EFactoryResult::Done);
+		for (int32 Round = 0; Round < 3; ++Round)
+		{
+			TestTrue(TEXT("A plate"), Plates.Inject(X, Y, PlateItem));
+		}
+		TestFalse(TEXT("Not a fourth: a plate stacks to three"), Plates.Inject(X, Y, PlateItem));
+		TestEqual(TEXT("Incremental hash"), Plates.Hash(), Plates.HashFromScratch());
+	}
+
+	// A miner that works every second tick makes one in two ticks, but hands on and holds one only: of eight ticks, four made, the last still in it
 	{
 		FFactorySimulation Sim(1, MakeCustom());
 		int32 X = 0;
@@ -543,22 +547,29 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("A drill"), Sim.Apply(PlaceKind(X, Y, DrillKind)), EFactoryResult::Done);
 		TestEqual(TEXT("A chest"), Sim.Apply(PlaceKind(X + 1, Y, BigChest)), EFactoryResult::Done);
 		StepTicks(Sim, 8);
-		TestEqual(TEXT("Four mined"), Sim.GetMined(), 4u);
-		TestEqual(TEXT("Four in the chest"), Sim.GetStored(X + 1, Y, OreItem), 4u);
+		TestEqual(TEXT("Four made"), Sim.GetMined(), 4u);
+		TestEqual(TEXT("Three in the chest"), Sim.GetStored(X + 1, Y, OreItem), 3u);
+		TestEqual(TEXT("The fourth still in the drill"), Sim.GetTile(X, Y).Output, 1u);
+		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
 
 		int32 BareX = 0;
 		int32 BareY = 0;
 		TestTrue(TEXT("A bare cell"), FindBareRun(Sim, 1, BareX, BareY));
 		TestEqual(TEXT("A drill needs ore here too"), Sim.Apply(PlaceKind(BareX, BareY, DrillKind)), EFactoryResult::NeedsOre);
 
+		// The base miner takes sixteen ticks to make one, and hands it on in the next
 		FFactorySimulation BaseSim(1);
 		TestEqual(TEXT("A base miner"), BaseSim.Apply(PlaceKind(X, Y, static_cast<int32>(EBuilding::Miner))), EFactoryResult::Done);
 		TestEqual(TEXT("A base chest"), BaseSim.Apply(PlaceKind(X + 1, Y, static_cast<int32>(EBuilding::Chest))), EFactoryResult::Done);
-		StepTicks(BaseSim, 8);
-		TestEqual(TEXT("One mined"), BaseSim.GetMined(), 1u);
+		StepTicks(BaseSim, 15);
+		TestEqual(TEXT("None made in fifteen ticks"), BaseSim.GetMined(), 0u);
+		StepTicks(BaseSim, 1);
+		TestEqual(TEXT("One in sixteen"), BaseSim.GetMined(), 1u);
+		StepTicks(BaseSim, 1);
+		TestEqual(TEXT("In the chest the tick after"), BaseSim.GetStored(X + 1, Y, static_cast<uint32>(EItem::Ore)), 1u);
 	}
 
-	// A producer of this content turns plates into ore, and refuses ore
+	// A machine of this content turns plates into ore, and refuses ore
 	{
 		FFactorySimulation Sim(1, MakeCustom());
 		int32 X = 0;
@@ -567,29 +578,29 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("A belt"), Sim.Apply(PlaceKind(X, Y, FastBelt)), EFactoryResult::Done);
 		TestEqual(TEXT("A crusher"), Sim.Apply(PlaceKind(X + 1, Y, Crusher)), EFactoryResult::Done);
 		TestEqual(TEXT("A chest"), Sim.Apply(PlaceKind(X + 2, Y, BigChest)), EFactoryResult::Done);
-		TestTrue(TEXT("A plate on the belt"), Sim.Inject(X, Y, static_cast<uint32>(EItem::Plate)));
+		TestTrue(TEXT("A plate on the belt"), Sim.Inject(X, Y, PlateItem));
 		StepTicks(Sim, 4);
 		TestEqual(TEXT("One batch made"), Sim.GetSmelted(), 1u);
 		TestEqual(TEXT("It came out as ore"), Sim.GetStored(X + 2, Y, OreItem), 1u);
 		TestEqual(TEXT("And not as plates"), Sim.GetStored(X + 2, Y, PlateItem), 0u);
 		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
 
-		TestTrue(TEXT("Ore on the belt"), Sim.Inject(X, Y, static_cast<uint32>(EItem::Ore)));
+		TestTrue(TEXT("Ore on the belt"), Sim.Inject(X, Y, OreItem));
 		StepTicks(Sim, 6);
-		TestEqual(TEXT("Not taken by the crusher"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(EItem::Ore));
-		TestEqual(TEXT("Which holds nothing"), int32(Sim.GetTile(X + 1, Y).Input), 0);
+		TestEqual(TEXT("Not taken by the crusher"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(OreItem));
+		TestEqual(TEXT("Which holds nothing"), Sim.GetTile(X + 1, Y).Input, 0u);
 	}
 
 	// A placement of a kind the content does not have is refused
 	{
 		FFactorySimulation Sim(1, MakeCustom());
 		TestEqual(TEXT("Not index 0"), Sim.Apply(PlaceKind(0, 0, 0)), EFactoryResult::BadBuilding);
-		TestEqual(TEXT("Not one past the end"), Sim.Apply(PlaceKind(0, 0, PairChest + 1)), EFactoryResult::BadBuilding);
-		TestEqual(TEXT("Not the id of the last"), Sim.Apply(PlaceKind(0, 0, PairChestId)), EFactoryResult::BadBuilding);
+		TestEqual(TEXT("Not one past the end"), Sim.Apply(PlaceKind(0, 0, Pipe + 1)), EFactoryResult::BadBuilding);
+		TestEqual(TEXT("Not the id of the last"), Sim.Apply(PlaceKind(0, 0, 9)), EFactoryResult::BadBuilding);
 		TestEqual(TEXT("Not a negative"), Sim.Apply(PlaceKind(0, 0, -1)), EFactoryResult::BadBuilding);
 	}
 
-	// A save names its kinds by id and its content by hash, and loads into the same content only
+	// A save names its kinds and items by id and its content by hash, and loads into the same content only
 	{
 		FFactorySimulation Sim(5, MakeCustom());
 		int32 X = 0;
@@ -601,8 +612,8 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 
 		TestTrue(TEXT("An ore on the belt"), Sim.Inject(X, Y, OreItem));
 		const FSnapshot Snapshot = FSnapshot::Capture(Sim, FFactorySimulation::Version);
-		TestEqual(TEXT("The item is saved as its id, not its index"), static_cast<int32>(Snapshot.State[FirstSlotAt + BeltItemOffset]), OreId);
-		TestEqual(TEXT("In two bytes"), static_cast<int32>(Snapshot.State[FirstSlotAt + BeltItemOffset + 1]), 0);
+		TestEqual(TEXT("The item is saved as its id, not its index"), static_cast<int32>(Snapshot.State[FirstSlotAt + FirstStackOffset]), OreId);
+		TestEqual(TEXT("In two bytes"), static_cast<int32>(Snapshot.State[FirstSlotAt + FirstStackOffset + 1]), 0);
 		TestEqual(TEXT("The belt is saved as its id"), static_cast<int32>(Snapshot.State[FirstSlotAt + KindOffset]), SlowBeltId);
 		TestEqual(TEXT("In two bytes"), static_cast<int32>(Snapshot.State[FirstSlotAt + KindOffset + 1]), 0);
 

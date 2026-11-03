@@ -32,54 +32,51 @@ namespace DFSim
 	};
 
 	// One kind of item: a row of the table of items. The id is permanent, never reused and never renumbered, and is what saves refer to; the runtime index (the
-	// position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this item one slot of a storage holds.
+	// position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this item one stack of a machine holds.
 	struct FItemDef
 	{
 		ItemId Id = 0;
 		ItemCount StackSize = 100;
 	};
 
-	// The components a kind is made of. Each has its own table of parameters and its own state in a structure, and a row of the table of kinds refers to the
-	// parameters it uses by their index in that component's table, or -1 when the kind does not have the component.
+	// What a structure does, all of it in one description: it takes items in, may work on them, and hands items on to the structure it faces. A belt, a miner, a
+	// furnace and a chest are all this, with different numbers; the simulation never asks which it is.
 	//
-	// The menu is fixed and the systems go through it in this order: conduits and producers hand on what they hold, miners put out, producers work.
-
-	// Carries one item at a time to whatever the structure faces (a belt)
-	struct FConduitParams
+	// A machine has stacks, the input ones first and then the output ones. Each stack holds one kind of item at a time, up to a limit:
+	//  - InputSlots stacks take items in from the structures that hand on to this one. When InputItem is not 0 they take only that item, otherwise any.
+	//  - OutputSlots stacks hold what the machine makes, which is always OutputItem.
+	//  - A limit of 0 means the stack size of the item; any limit is also capped by it.
+	// When Ticks is not 0 the machine works: it takes one InputItem out of an input stack (nothing, when it has no input stacks), and Ticks ticks later puts one
+	// OutputItem into an output stack, starting the next batch only when there is room for it. A machine with no input stacks makes its item out of nothing.
+	// When HandOnInterval is not 0, every that many ticks it hands one item to the structure it faces, if that takes it: from the first output stack that has
+	// one, or, for a machine with no output stacks (a belt), from the first input stack that has one.
+	struct FMachineParams
 	{
-		// Ticks between two moves of the item
-		uint8 Interval = 4;
-	};
+		ItemIndex InputItem = 0;
+		uint8 InputSlots = 0;
+		uint8 InputLimit = 0;
 
-	// Takes items in and keeps them in Slots stacks, each of one kind of item and up to the stack size of that item (a chest). An item goes into the first stack
-	// of its kind with room, or else the first empty stack.
-	struct FStorageParams
-	{
-		uint8 Slots = 8;
-	};
+		ItemIndex OutputItem = 0;
+		uint8 OutputSlots = 0;
+		uint8 OutputLimit = 0;
 
-	// Turns Input items into Output items, one at a time: starts a batch when it has an input and room for the output, finishes it Ticks ticks later, and hands
-	// outputs on to what it faces every OutputInterval ticks (a furnace). Progress counts up to Ticks - 1, so Ticks is at least 2 and at most 255. Input and
-	// Output are runtime indices of items.
-	struct FProducerParams
-	{
-		ItemIndex Input = 0;
-		ItemIndex Output = 0;
-		uint8 Ticks = 2;
-		uint8 InputMax = 1;
-		uint8 OutputMax = 1;
-		uint8 OutputInterval = 4;
-	};
+		// Ticks a batch of work takes, or 0 when the machine does no work; at least 2 when it does
+		uint8 Ticks = 0;
 
-	// Puts one item of Item (the runtime index of an item) on whatever the structure faces every Interval ticks (a miner)
-	struct FMinerParams
-	{
-		ItemIndex Item = 0;
-		uint8 Interval = 16;
+		// Ticks between two items handed on, or 0 when it hands none on
+		uint8 HandOnInterval = 0;
+
+		// A machine with no output stacks that hands on: what it takes in goes on as it is
+		[[nodiscard]] bool IsRelay() const { return HandOnInterval != 0 && OutputSlots == 0; }
+
+		// A machine that only keeps what it takes in
+		[[nodiscard]] bool IsStore() const { return HandOnInterval == 0 && Ticks == 0; }
+
+		[[nodiscard]] int32 Stacks() const { return static_cast<int32>(InputSlots) + static_cast<int32>(OutputSlots); }
 	};
 
 	// One kind of structure: a row of the table. The id is permanent: never reused and never renumbered, it is what saves refer to, while the runtime index (the
-	// position in the table, counting from 1) is what the state and the commands hold. What the row has is the components it uses, and a placement rule.
+	// position in the table, counting from 1) is what the state and the commands hold. What the row has is the machine it is, and a placement rule.
 	struct FStructureDef
 	{
 		KindId Id = 0;
@@ -87,11 +84,8 @@ namespace DFSim
 		// Whether it can only be placed where there is ore
 		bool bRequiresOre = false;
 
-		// Indices into the tables of component parameters, or -1
-		ParamRow Conduit = -1;
-		ParamRow Storage = -1;
-		ParamRow Producer = -1;
-		ParamRow Miner = -1;
+		// The index into the table of machines
+		ParamRow Machine = -1;
 	};
 
 	// The reasons a table of content is refused
@@ -103,12 +97,11 @@ namespace DFSim
 		IdsNotAscending,
 		BadItem,
 		BadReference,
-		NoComponents,
-		BadCombination,
+		NoMachine,
 		BadParameter
 	};
 
-	// The content of a game: the table of items, the table of kinds and the tables of parameters of their components. It is immutable once made (nothing writes to it after
+	// The content of a game: the table of items, the table of kinds and the table of machines they use. It is immutable once made (nothing writes to it after
 	// construction), is handed to the simulation and not kept in a global, so tests can use several, and no pointer into it is ever stored in state. Its hash
 	// goes into the hash of the simulation and into its saves, which refuse to load into different content.
 	//
@@ -125,57 +118,69 @@ namespace DFSim
 			FItemDef Ore;
 			Ore.Id = static_cast<ItemId>(EItem::Ore);
 			Ore.StackSize = 100;
-			Content.AddItem(Ore);
+			(void)Content.AddItem(Ore);
 			FItemDef Plate;
 			Plate.Id = static_cast<ItemId>(EItem::Plate);
 			Plate.StackSize = 100;
-			Content.AddItem(Plate);
-			FConduitParams Conduit;
-			Conduit.Interval = 4;
-			Content.Conduits.Add(Conduit);
-			FStorageParams Storage;
-			Storage.Slots = 8;
-			Content.Storages.Add(Storage);
-			FProducerParams Producer;
-			Producer.Input = static_cast<ItemIndex>(EItem::Ore);
-			Producer.Output = static_cast<ItemIndex>(EItem::Plate);
-			Producer.Ticks = 32;
-			Producer.InputMax = 4;
-			Producer.OutputMax = 4;
-			Producer.OutputInterval = 4;
-			Content.Producers.Add(Producer);
-			FMinerParams Miner;
-			Miner.Item = static_cast<ItemIndex>(EItem::Ore);
-			Miner.Interval = 16;
-			Content.Miners.Add(Miner);
+			(void)Content.AddItem(Plate);
+
+			// A belt holds one item of any kind and hands it on every 4 ticks
+			FMachineParams BeltMachine;
+			BeltMachine.InputSlots = 1;
+			BeltMachine.InputLimit = 1;
+			BeltMachine.HandOnInterval = 4;
+			const int32 BeltRow = Content.AddMachine(BeltMachine);
+
+			// A miner makes an ore in 16 ticks out of nothing and hands it on at once when it can
+			FMachineParams MinerMachine;
+			MinerMachine.OutputItem = static_cast<ItemIndex>(EItem::Ore);
+			MinerMachine.OutputSlots = 1;
+			MinerMachine.OutputLimit = 1;
+			MinerMachine.Ticks = 16;
+			MinerMachine.HandOnInterval = 1;
+			const int32 MinerRow = Content.AddMachine(MinerMachine);
+
+			// A furnace takes up to 4 ore, makes a plate of one in 32 ticks and holds up to 4 plates, which it hands on every 4 ticks
+			FMachineParams FurnaceMachine;
+			FurnaceMachine.InputItem = static_cast<ItemIndex>(EItem::Ore);
+			FurnaceMachine.InputSlots = 1;
+			FurnaceMachine.InputLimit = 4;
+			FurnaceMachine.OutputItem = static_cast<ItemIndex>(EItem::Plate);
+			FurnaceMachine.OutputSlots = 1;
+			FurnaceMachine.OutputLimit = 4;
+			FurnaceMachine.Ticks = 32;
+			FurnaceMachine.HandOnInterval = 4;
+			const int32 FurnaceRow = Content.AddMachine(FurnaceMachine);
+
+			// A chest takes any item into 8 stacks and keeps it
+			FMachineParams ChestMachine;
+			ChestMachine.InputSlots = 8;
+			const int32 ChestRow = Content.AddMachine(ChestMachine);
 
 			FStructureDef Belt;
 			Belt.Id = static_cast<KindId>(EBuilding::Belt);
-			Belt.Conduit = 0;
-			Content.Defs.Add(Belt);
-			FStructureDef MinerDef;
-			MinerDef.Id = static_cast<KindId>(EBuilding::Miner);
-			MinerDef.bRequiresOre = true;
-			MinerDef.Miner = 0;
-			Content.Defs.Add(MinerDef);
+			Belt.Machine = static_cast<ParamRow>(BeltRow);
+			(void)Content.AddKind(Belt);
+			FStructureDef Miner;
+			Miner.Id = static_cast<KindId>(EBuilding::Miner);
+			Miner.bRequiresOre = true;
+			Miner.Machine = static_cast<ParamRow>(MinerRow);
+			(void)Content.AddKind(Miner);
 			FStructureDef Furnace;
 			Furnace.Id = static_cast<KindId>(EBuilding::Furnace);
-			Furnace.Producer = 0;
-			Content.Defs.Add(Furnace);
+			Furnace.Machine = static_cast<ParamRow>(FurnaceRow);
+			(void)Content.AddKind(Furnace);
 			FStructureDef Chest;
 			Chest.Id = static_cast<KindId>(EBuilding::Chest);
-			Chest.Storage = 0;
-			Content.Defs.Add(Chest);
+			Chest.Machine = static_cast<ParamRow>(ChestRow);
+			(void)Content.AddKind(Chest);
 			return Content;
 		}
 
-		// The tables, for building content other than the base: add items and parameters first, then the rows that use them, in ascending order of id. AddItem and
-		// AddKind return the runtime index.
+		// The tables, for building content other than the base: add items and machines first, then the kinds that use them, in ascending order of id. AddItem and
+		// AddKind return the runtime index, AddMachine the row.
 		int32 AddItem(const FItemDef& Def) { return Items.Add(Def) + 1; }
-		int32 AddConduit(const FConduitParams& Params) { return Conduits.Add(Params); }
-		int32 AddStorage(const FStorageParams& Params) { return Storages.Add(Params); }
-		int32 AddProducer(const FProducerParams& Params) { return Producers.Add(Params); }
-		int32 AddMiner(const FMinerParams& Params) { return Miners.Add(Params); }
+		int32 AddMachine(const FMachineParams& Params) { return Machines.Add(Params); }
 		int32 AddKind(const FStructureDef& Def) { return Defs.Add(Def) + 1; }
 
 		// How many items there are; their runtime indices are 1 to this
@@ -200,13 +205,21 @@ namespace DFSim
 			return 0;
 		}
 
-		// The most stacks any storage has: how many each slot of the simulation keeps room for
-		[[nodiscard]] int32 MaxStorageSlots() const
+		// How many of an item a stack with a limit holds: the limit, or the stack size of the item when the limit is 0, and never more than that stack size. The
+		// item must exist.
+		[[nodiscard]] ItemCount StackLimit(ItemIndex Item, uint8 Limit) const
+		{
+			const ItemCount Size = GetItem(Item).StackSize;
+			return Limit == 0 || Limit > Size ? Size : static_cast<ItemCount>(Limit);
+		}
+
+		// The most stacks any machine has: how many each slot of the simulation keeps room for
+		[[nodiscard]] int32 MaxStacks() const
 		{
 			int32 Most = 0;
-			for (int32 Index = 0; Index < Storages.Num(); ++Index)
+			for (int32 Index = 0; Index < Machines.Num(); ++Index)
 			{
-				Most = Storages[Index].Slots > Most ? Storages[Index].Slots : Most;
+				Most = Machines[Index].Stacks() > Most ? Machines[Index].Stacks() : Most;
 			}
 			return Most;
 		}
@@ -220,11 +233,8 @@ namespace DFSim
 		// The row of a runtime index, which must be one
 		[[nodiscard]] const FStructureDef& GetDef(uint32 Kind) const { return Defs[static_cast<int32>(Kind) - 1]; }
 
-		// The parameters of the components of a row, which must have them
-		[[nodiscard]] const FConduitParams& GetConduit(const FStructureDef& Def) const { return Conduits[Def.Conduit]; }
-		[[nodiscard]] const FStorageParams& GetStorage(const FStructureDef& Def) const { return Storages[Def.Storage]; }
-		[[nodiscard]] const FProducerParams& GetProducer(const FStructureDef& Def) const { return Producers[Def.Producer]; }
-		[[nodiscard]] const FMinerParams& GetMiner(const FStructureDef& Def) const { return Miners[Def.Miner]; }
+		// The machine of a row, which has one in a valid table
+		[[nodiscard]] const FMachineParams& GetMachine(const FStructureDef& Def) const { return Machines[Def.Machine]; }
 
 		// The runtime index of the row with a permanent id, or 0 when there is none: how a save is mapped into the content it is loaded into
 		[[nodiscard]] uint32 FindById(uint32 Id) const
@@ -239,9 +249,10 @@ namespace DFSim
 			return 0;
 		}
 
-		// Checks everything the simulation relies on: ids of items and kinds are not zero and ascend, stacks hold something, every index a row holds exists, every kind has a component to do something
-		// with and no more than one that holds items, and the parameters fit what they are used in (items exist, counters of a byte are not zero where that would stall or wrap, nothing a miner or
-		// producer needs is missing). A table that passes cannot make the simulation read outside an array or loop.
+		// Checks everything the simulation relies on: ids of items and kinds are not zero and ascend, stacks hold something, every kind has a machine that
+		// exists, and the machines are what the simulation can run: they hold something, items they name exist, one that works makes something, takes the item
+		// it consumes by name and takes at least two ticks, and counters of a byte are not zero where that would stall. A table that passes cannot make the
+		// simulation read outside an array or loop.
 		[[nodiscard]] EContentError Validate() const
 		{
 			if (Defs.Num() == 0 || Defs.Num() > 255)
@@ -275,46 +286,37 @@ namespace DFSim
 				{
 					return EContentError::IdsNotAscending;
 				}
-				if (!IsIndex(Def.Conduit, Conduits.Num()) || !IsIndex(Def.Storage, Storages.Num()) || !IsIndex(Def.Producer, Producers.Num()) || !IsIndex(Def.Miner, Miners.Num()))
+				if (Def.Machine < -1 || Def.Machine >= Machines.Num())
 				{
 					return EContentError::BadReference;
 				}
-				if (Def.Conduit < 0 && Def.Storage < 0 && Def.Producer < 0 && Def.Miner < 0)
+				if (Def.Machine < 0)
 				{
-					return EContentError::NoComponents;
-				}
-				// What holds items and takes them from what faces it is one of a conduit, a storage or a producer, never two: which one took an item would
-				// otherwise be a rule of its own. A miner only puts items out, so it combines with any.
-				if ((Def.Conduit >= 0 ? 1 : 0) + (Def.Storage >= 0 ? 1 : 0) + (Def.Producer >= 0 ? 1 : 0) > 1)
-				{
-					return EContentError::BadCombination;
+					return EContentError::NoMachine;
 				}
 			}
-			for (int32 Index = 0; Index < Conduits.Num(); ++Index)
+			for (int32 Index = 0; Index < Machines.Num(); ++Index)
 			{
-				if (Conduits[Index].Interval == 0)
+				const FMachineParams& Machine = Machines[Index];
+				const bool bInput = Machine.InputSlots > 0;
+				const bool bOutput = Machine.OutputSlots > 0;
+				if (Machine.Stacks() == 0 || (!bInput && (Machine.InputItem != 0 || Machine.InputLimit != 0)) || (!bOutput && (Machine.OutputItem != 0 || Machine.OutputLimit != 0)))
 				{
 					return EContentError::BadParameter;
 				}
-			}
-			for (int32 Index = 0; Index < Storages.Num(); ++Index)
-			{
-				if (Storages[Index].Slots == 0)
+				if ((Machine.InputItem != 0 && !IsItem(Machine.InputItem)) || (Machine.OutputItem != 0 && !IsItem(Machine.OutputItem)))
 				{
 					return EContentError::BadParameter;
 				}
-			}
-			for (int32 Index = 0; Index < Producers.Num(); ++Index)
-			{
-				const FProducerParams& Producer = Producers[Index];
-				if (!IsItem(Producer.Input) || !IsItem(Producer.Output) || Producer.Ticks < 2 || Producer.InputMax == 0 || Producer.OutputMax == 0 || Producer.OutputInterval == 0)
+				if (Machine.Ticks == 0)
 				{
-					return EContentError::BadParameter;
+					// Nothing is made, so there is no output to hold
+					if (bOutput)
+					{
+						return EContentError::BadParameter;
+					}
 				}
-			}
-			for (int32 Index = 0; Index < Miners.Num(); ++Index)
-			{
-				if (!IsItem(Miners[Index].Item) || Miners[Index].Interval == 0)
+				else if (Machine.Ticks < 2 || !bOutput || Machine.OutputItem == 0 || (bInput && Machine.InputItem == 0))
 				{
 					return EContentError::BadParameter;
 				}
@@ -338,49 +340,27 @@ namespace DFSim
 				const FStructureDef& Def = Defs[Index];
 				Hasher.AddU16(Def.Id);
 				Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
-				Hasher.AddI32(Def.Conduit);
-				Hasher.AddI32(Def.Storage);
-				Hasher.AddI32(Def.Producer);
-				Hasher.AddI32(Def.Miner);
+				Hasher.AddI32(Def.Machine);
 			}
-			Hasher.AddU32(static_cast<uint32>(Conduits.Num()));
-			for (int32 Index = 0; Index < Conduits.Num(); ++Index)
+			Hasher.AddU32(static_cast<uint32>(Machines.Num()));
+			for (int32 Index = 0; Index < Machines.Num(); ++Index)
 			{
-				Hasher.AddU8(Conduits[Index].Interval);
-			}
-			Hasher.AddU32(static_cast<uint32>(Storages.Num()));
-			for (int32 Index = 0; Index < Storages.Num(); ++Index)
-			{
-				Hasher.AddU8(Storages[Index].Slots);
-			}
-			Hasher.AddU32(static_cast<uint32>(Producers.Num()));
-			for (int32 Index = 0; Index < Producers.Num(); ++Index)
-			{
-				const FProducerParams& Producer = Producers[Index];
-				Hasher.AddU16(Producer.Input);
-				Hasher.AddU16(Producer.Output);
-				Hasher.AddU8(Producer.Ticks);
-				Hasher.AddU8(Producer.InputMax);
-				Hasher.AddU8(Producer.OutputMax);
-				Hasher.AddU8(Producer.OutputInterval);
-			}
-			Hasher.AddU32(static_cast<uint32>(Miners.Num()));
-			for (int32 Index = 0; Index < Miners.Num(); ++Index)
-			{
-				Hasher.AddU16(Miners[Index].Item);
-				Hasher.AddU8(Miners[Index].Interval);
+				const FMachineParams& Machine = Machines[Index];
+				Hasher.AddU16(Machine.InputItem);
+				Hasher.AddU8(Machine.InputSlots);
+				Hasher.AddU8(Machine.InputLimit);
+				Hasher.AddU16(Machine.OutputItem);
+				Hasher.AddU8(Machine.OutputSlots);
+				Hasher.AddU8(Machine.OutputLimit);
+				Hasher.AddU8(Machine.Ticks);
+				Hasher.AddU8(Machine.HandOnInterval);
 			}
 			return Hasher.Finish();
 		}
 
 	private:
-		[[nodiscard]] static bool IsIndex(int32 Index, int32 Count) { return Index >= -1 && Index < Count; }
-
 		TArray<FItemDef> Items;
 		TArray<FStructureDef> Defs;
-		TArray<FConduitParams> Conduits;
-		TArray<FStorageParams> Storages;
-		TArray<FProducerParams> Producers;
-		TArray<FMinerParams> Miners;
+		TArray<FMachineParams> Machines;
 	};
 } // namespace DFSim
