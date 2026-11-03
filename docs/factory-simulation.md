@@ -2,43 +2,192 @@
 
 The game itself: the world, the rules of building and the flow of items. It is an ordinary `ISimulation`, so it runs on the [lockstep layer](lockstep.md) and is covered by [snapshots](snapshots.md) and the [cross-compiler checks](determinism.md). Back to the [README](../README.md).
 
+## Contents
+
+- [Overview](#overview)
+- [The world and its commands](#the-world-and-its-commands)
+- [How a tick runs](#how-a-tick-runs)
+- [Content](#content)
+- [Entities](#entities)
+- [Hash, save and load](#hash-save-and-load)
+- [Running it](#running-it)
+- [Tests](#tests)
+
 ## Overview
 
-`FFactorySimulation` (`Factory/FactorySimulation.h`) is the game itself, built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, and the furnace that turns ore into plates; more machines and recipes come next.
+`FFactorySimulation` (`Factory/FactorySimulation.h`) is built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, and the furnace that turns ore into plates. More machines and recipes come next.
 
-The world is a grid of `Width` by `Height` cells addressed by column and row, all integers, so there is nothing to round. The terrain is one value per cell: whether there is ore under it, laid out from the seed as a few diamond-shaped deposits, which never changes. Everything that stands on the grid is an entity (see below): a belt, miner, furnace or chest, with the way it faces and the player who built it. Two commands exist (`EFactoryCommand`): `Place` (X, Y, kind, direction) and `Remove` (X, Y). A command is refused, leaving the world as it was, when it is off the map, names a kind the content does not have or a direction that does not exist, lands on a taken tile, puts a miner where there is no ore, takes down an empty tile or is unknown; the result is an `EFactoryResult`, and `Step` counts the refusals in the state, so a peer that refuses differently diverges at the next checkpoint. Commands run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
+What a structure is and does comes from data, not code: a table of items and a table of kinds, each kind being a *machine* (stacks that take items in, work, items handed on). The simulation never asks which kind a structure is.
 
-A tick carries out the commands, then hands items on and lets machines work, each system going through the slots in order and doing what the machine of a structure's kind says (see Content below), never asking which kind it is. Every `HandOnInterval` ticks a machine hands one item to the structure it faces, if that takes it: the belt every 4 ticks, the furnace its plates every 4, the miner its ore as soon as it has one. A machine that hands on what it takes in (a relay, such as the belt) is judged as the move begins, so a full line does not shift as one: only the head leaves and the gap travels back. Where several machines face one free relay the one in the lowest slot goes first, which is the one built first unless slots were reused (see below), not the one that stands furthest up or left. Any other machine takes at once. A machine takes an item into the first of its input stacks that holds that item and has room, or else the first empty one, and only an item it is meant to take: the furnace takes ore only, up to 4, the belt any item, one at a time, the chest anything. A machine that works (the miner and the furnace) starts a batch when it has its input, if it needs one, and room for its output; the furnace makes one plate of one ore in 32 ticks and holds up to 4, with nowhere to send them it fills up and stops, and the belts behind it back up, and the miner makes an ore out of nothing in 16 ticks and holds one. A chest has 8 stacks, each of one item and holding up to the stack size of that item (100 in the base content), and is full when none can take the item. Every number in this paragraph is a parameter of the content, not of the code. The simulation also counts what machines with no input made (`GetMined`), what machines that only keep what they take took in (`GetDelivered`) and what machines that work on an input made (`GetSmelted`), and nothing is created or lost on the way except by taking a structure down. `Inject` puts an item on a belt without a command, for tests and tools only.
+## The world and its commands
+
+- **Grid.** `Width` by `Height` cells, addressed by column and row, all integers, so there is nothing to round.
+- **Terrain.** One value per cell: whether there is ore under it. It is laid out from the seed as a few diamond-shaped deposits and never changes.
+- **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace or chest, with the way it faces and the player who built it.
+- **Commands.** `EFactoryCommand` has two: `Place` (X, Y, kind, direction) and `Remove` (X, Y). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
+
+A command is refused, leaving the world as it was, when it:
+
+- is off the map;
+- names a kind the content does not have, or a direction that does not exist;
+- lands on a taken tile;
+- puts a structure that needs ore where there is none;
+- takes down an empty tile;
+- is unknown.
+
+The result is an `EFactoryResult`, and `Step` counts the refusals in the state, so a peer that refuses differently diverges at the next checkpoint.
+
+## How a tick runs
+
+A tick carries out the commands, then runs two systems, each going through the slots in order and doing what the machine of a structure's kind says: **hand on**, then **work**.
+
+**Handing on.** Every `HandOnInterval` ticks a machine hands one item to the structure it faces, if that takes it. In the base content the belt does so every 4 ticks, the furnace (its plates) every 4, and the miner as soon as it has an ore.
+
+- A *relay* is a machine that hands on what it takes in, such as the belt. It is judged as the move begins, so a full line does not shift as one: only the head leaves and the gap travels back.
+- Where several machines face one free relay, the one in the lowest slot goes first. That is the one built first unless slots were reused (see [Entities](#entities)), not the one that stands furthest up or left.
+- Any other machine takes an item at once.
+
+**Taking items in.** A machine puts an item into the first of its input stacks that holds that item and has room, or else the first empty one, and only takes an item it is meant to take. The furnace takes ore only, up to 4; the belt takes any item, one at a time; the chest takes anything.
+
+**Working.** A machine that works starts a batch when it has its input, if it needs one, and room for its output.
+
+- The furnace makes one plate from one ore in 32 ticks and holds up to 4 plates. With nowhere to send them it fills up and stops, and the belts behind it back up.
+- The miner makes an ore out of nothing in 16 ticks and holds one.
+- A chest has 8 stacks, each of one item and holding up to the stack size of that item (100 in the base content). It is full when none can take the item.
+
+Every number above is a parameter of the content, not of the code.
+
+**Counting.** The simulation counts, by role and not by kind:
+
+- `GetMined`: what machines with no input made;
+- `GetDelivered`: what machines that only keep what they take took in;
+- `GetSmelted`: what machines that work on an input made.
+
+Nothing is created or lost on the way except by taking a structure down. `Inject` puts an item on a belt without a command, for tests and tools only.
 
 ## Content
 
-What a kind of structure is comes from the content, `FContent` in `Factory/FactoryContent.h`, which the simulation is given when it is made (`FFactorySimulation(Seed, Content)`; the default is `FContent::MakeBase()`, the four kinds above). It follows the design in [Structure definitions](structure-definitions.md):
+What a kind of structure is comes from the content, `FContent` in `Factory/FactoryContent.h`. The simulation is given it when it is made (`FFactorySimulation(Seed, Content)`; the default is `FContent::MakeBase()`, the four kinds above). It follows the design in [Structure definitions](structure-definitions.md).
 
-- **A table of items.** Each row has a permanent id and a stack size, the most of that item one stack of a machine holds (the base content gives every item the same, 100; the field is per item so that it can differ). The runtime index of an item is its position counting from 1 (0 is no item), and it is what the state and the parameters of components hold, in 16 bits; saves name items by id. `EItem` now only names the base content's two items (ore and plates) for the view, the bot and the tests; the simulation never refers to it.
-- **A table of kinds.** Each row has a permanent id (never reused or renumbered), whether it can only be placed on ore, and the row of the table of machines it is. The runtime index of a kind is its position in the table counting from 1 (0 is a slot that holds nothing), and it is what the header of a structure and a `Place` command hold, in 16 bits. `EBuilding` now only names the base content's indices for the view, the bot and the tests; the simulation never refers to it.
-- **Machines.** One component describes what every structure does (`FMachineParams`): it takes items in, may work on them, and hands items on. It has stacks, the input ones first and then the output ones, each holding one kind of item at a time up to a limit (0: the stack size of the item; any limit is capped by it). `InputSlots` stacks take items in, only `InputItem` when that is not 0; `OutputSlots` stacks hold what it makes, which is `OutputItem`; when `Ticks` is not 0 it works, taking one input item (nothing, with no input stacks) and making one output item `Ticks` ticks later; every `HandOnInterval` ticks (0: never) it hands one item on, from its output stacks, or from its input stacks when it has no output ones. A belt is one input stack of one that hands on, a chest is eight input stacks and nothing else, a miner is no input stacks, one output stack and work, a furnace is an input stack of ore, an output stack of plates and work. There is no other component and no rule about which kinds go together: new structures are new numbers. The placement rule (needs ore) is a flag of the kind, not of the machine.
-- **Validation.** `Validate` is what a loader of a table runs, and what the tests of this module run on made-up tables: ids are not zero and ascend, every kind has a machine that exists, machines hold something, the items they name exist, limits and items only go with stacks that exist, a machine that works makes a named item into output stacks and takes a named item when it has input stacks and a batch is at least two ticks, a machine that does no work has no output stacks, and the ids of items are not zero and ascend and no stack size is zero. A table that passes cannot make the simulation read outside an array or wait for ever. The simulation trusts it and does not check again.
-- **Immutable, passed in, hashed.** The content has no writer once made, is copied into the simulation and not kept in a global, and no pointer into it is stored in state. Its hash goes into the hash of the simulation and into its saves: two peers with different content disagree at the first checkpoint, and a save made with other content is refused. A save names each kind and each item by its permanent id and not by its index, and `Load` maps it back, refusing an id the content does not have.
+### Items and kinds
 
-What is not built yet: packs and mods, the editor asset and the bake, boxes, ports, sockets, recipes (a machine still turns one input item into one output item, one at a time, by its own numbers; amounts, several inputs and outputs and a table of recipes to choose from come next), a stack size that differs between items in the base content, tombstones and migrations, and exchanging the hash of the content when a session connects.
+- **Table of items.** Each row has a permanent id and a stack size, the most of that item one stack of a machine holds. The base content gives every item the same (100); the field is per item so that it can differ.
+- **Table of kinds.** Each row has a permanent id (never reused or renumbered), whether it can only be placed on ore, and the row of the table of machines it is.
+- **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
+- **Names for the base content.** `EItem` and `EBuilding` only name the base content's indices for the view, the bot and the tests. The simulation never refers to them.
 
-The integers the state and the tables are made of are named for what they hold in `Factory/FactoryTypes.h`: `ItemId` and `KindId` (permanent ids), `ItemIndex` and `KindIndex` (runtime indices, from 1), `ItemCount` (in a stack), `ParamRow` (a row of a component's parameters), `EntitySlot`, `GridCell` and `PlayerIndex`. They are plain aliases, so the compiler does not tell them apart, but the code says what a number is and the width of one thing is changed in one place.
+### Machines
+
+One component describes what every structure does (`FMachineParams`): it takes items in, may work on them, and hands items on. It has stacks, the input ones first and then the output ones, each holding one kind of item at a time up to a limit (0 means the stack size of the item; any limit is capped by it).
+
+| Field | Meaning |
+|---|---|
+| `InputSlots`, `InputItem` | Input stacks that take items in, only `InputItem` when that is not 0 |
+| `OutputSlots`, `OutputItem` | Output stacks that hold what it makes, which is `OutputItem` |
+| `Ticks` | When not 0 it works: it takes one input item (none, with no input stacks) and makes one output item `Ticks` ticks later |
+| `HandOnInterval` | Every this many ticks (0: never) it hands one item on, from its output stacks, or from its input stacks when it has no output ones |
+
+The base content is four rows of that table:
+
+| Kind | As a machine |
+|---|---|
+| Belt | One input stack of one, any item, hands on |
+| Miner | No input stacks, one output stack, work |
+| Furnace | Input stack of ore, output stack of plates, work |
+| Chest | Eight input stacks, nothing else |
+
+There is no other component and no rule about which kinds go together: new structures are new numbers. The placement rule (needs ore) is a flag of the kind, not of the machine.
+
+### Validation
+
+`Validate` is what a loader of a table runs, and what the tests run on made-up tables. It checks that:
+
+- ids of items and kinds are not zero and ascend, and no stack size is zero;
+- every kind has a machine that exists, and every machine holds something;
+- the items a machine names exist, and limits and items only go with stacks that exist;
+- a machine that works makes a named item into output stacks, takes a named item when it has input stacks, and takes at least two ticks per batch;
+- a machine that does no work has no output stacks.
+
+A table that passes cannot make the simulation read outside an array or wait for ever. The simulation trusts it and does not check again.
+
+### Immutable, passed in, hashed
+
+- The content has no writer once made, is copied into the simulation and not kept in a global, and no pointer into it is stored in state.
+- Its hash goes into the hash of the simulation and into its saves. Two peers with different content disagree at the first checkpoint, and a save made with other content is refused.
+- A save names each kind and each item by its permanent id and not by its index. `Load` maps it back, refusing an id the content does not have.
+
+### Types
+
+The integers the state and the tables are made of are named for what they hold in `Factory/FactoryTypes.h`:
+
+| Alias | Holds |
+|---|---|
+| `ItemId`, `KindId` | permanent ids |
+| `ItemIndex`, `KindIndex` | runtime indices, from 1 |
+| `ItemCount` | how many in a stack |
+| `ParamRow` | a row of a component's parameters |
+| `EntitySlot`, `GridCell`, `PlayerIndex` | a slot, a cell, a player |
+
+They are plain aliases, so the compiler does not tell them apart, but the code says what a number is and the width of one thing is changed in one place.
+
+### Not built yet
+
+- packs and mods, the editor asset and the bake;
+- boxes, ports and sockets;
+- recipes: a machine still turns one input item into one output item, one at a time, by its own numbers. Amounts, several inputs and outputs and a table of recipes to choose from come next;
+- a stack size that differs between items in the base content;
+- tombstones and migrations;
+- exchanging the hash of the content when a session connects.
 
 ## Entities
 
-Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now:
+Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now.
 
-- **Slots.** The entities live in dense arrays indexed by slot. A header per slot holds the generation, the cell, the next free slot, the kind (16 bits), the owner and the facing (20 bytes), and the state of its machine is in arrays of its own, indexed by the same slot: its stacks and how far along its batch is. About 57 bytes a slot with the links, and 8 more for the hash cache, of which 32 are the stacks: every slot reserves as many as the machine with most has (8, the chest's, in the base content), 4 bytes each, whether it is a chest or not. That is what fixed arrays cost once a machine has many stacks, and it is the case for packing them, so that only the structures that have many pay for them; that change is still to do.
+- **Slots.** The entities live in dense arrays indexed by slot. A header per slot holds the generation, the cell, the next free slot, the kind (16 bits), the owner and the facing (20 bytes). The state of its machine is in arrays of its own, indexed by the same slot: its stacks and how far along its batch is.
+- **Size.** About 57 bytes a slot with the links, and 8 more for the hash cache. 32 of them are stacks: every slot reserves as many as the machine with most has (8, the chest's, in the base content), 4 bytes each, whether it is a chest or not. That is what fixed arrays cost once a machine has many stacks, and it is the case for packing them so that only the structures that have many pay for them. That change is still to do.
 - **Ids.** `FEntityId` is a slot and the generation the slot had when the structure was placed. Taking a structure down moves the generation on, so an id kept past that is refused by `IsAlive` and cannot reach what is built in the slot next. `FindAt(X, Y)` gives the id of what stands on a cell. Commands still name a cell, as the view sends them; commands that name an id come with the interact commands.
 - **Free slots.** Taking a structure down puts its slot at the head of a list of free slots, threaded through the headers, and the next `Place` takes the head, so a slot is reused most recently freed first; with none free it appends one. Slots are never given back, so there are never more than there are cells. The head and the links are saved and hashed, so every peer, and a peer that loaded a snapshot, gives the same slot to the same building.
-- **Links.** What a structure faces, the slot ahead of it, is worked out when a structure is placed or taken down (for it and for the four cells around), not each tick, and a tick follows the links and looks nothing up on the grid. Links and the grid that says which slot stands on each cell are derived from the headers: neither is saved or hashed, both are rebuilt when a save is loaded.
+- **Links.** What a structure faces, the slot ahead of it, is worked out when a structure is placed or taken down (for it and for the four cells around), not each tick. A tick follows the links and looks nothing up on the grid. Links and the grid that says which slot stands on each cell are derived from the headers: neither is saved or hashed, and both are rebuilt when a save is loaded.
 - **Order.** Every system goes through the slots in order, which is what decides ties, so `FindAt` and the grid never decide anything.
 - **Reading it.** `GetTile(X, Y)` puts the terrain and what stands there together into an `FTile`, a copy made for the view and for tests; the simulation does not keep tiles.
 
-The hash of the world is the counters, the hash of the content, the terrain, the head of the free list and the sum of a hash of each slot (free slots too, since their generation and place on the free list are state), kept up to date as slots change: every write to a slot marks it, and `Hash()` hashes the marked slots only, growing the cache when a slot is appended (see [Hashing a state](determinism.md#hashing-a-state)). The terrain is hashed once, when the world is made or loaded. `HashFromScratch()` computes the same value over every slot, and the test `DFSim.Core.Factory.Hash` checks the two after every tick of random games, of a line that smelts and delivers, of a loaded save and of an injected item. A new write to a slot that does not mark it fails that test. The hash cache lives in a mutable member, so two calls to `Hash()` must not overlap on different threads.
+## Hash, save and load
 
-Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and each item by its permanent id. `Load` rejects a state that could not have been saved: made with other content, kinds the content does not have, unknown directions or items, a miner on bare ground, a stack over its limit, a stack of no item with some in it or of an item with none, an input stack of an item the machine does not take, an output stack of an item it does not make, a stack a machine does not have, a batch in a machine that does no work or past its length, a free slot with an owner, a facing or anything in it, two structures on a cell, a cell off the map, more slots than cells, a free list that loops, runs off the slots, holds a taken slot or leaves a free one out. One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
+### Hash
 
-`ReplayTool factory` records a random game of building and removing (aimed past the edges and at taken tiles on purpose, so refusals are part of it), snapshots the world partway, restores the bytes into another simulation and checks the rest of the game against the full run. Its output is in `golden.txt` and compared across the six builds. The factory runs on the lockstep layer like any `ISimulation`: build `FFactorySimulation` from the session seed in the factory function and queue `FCommand`s of type `EFactoryCommand`. The lockstep layer stamps who sent each command, so a building's owner is the player who asked. `Scripts/RunListenServerSmoke.py --factory` plays it over two real processes: both players keep building a miner, belt, furnace, belt and chest line, whoever's command comes first in the agreed order winning and the other's being refused alike on both; both must end with the same checksums, five buildings and ore mined, smelted and stored. With `--late` the client joins the running factory through a snapshot.
+The hash of the world is the counters, the hash of the content, the terrain, the head of the free list and the sum of a hash of each slot. Free slots count too, since their generation and place on the free list are state.
 
-Tests: `DFSim.Runtime.Factory.Game` (three players build the line in turns through the loopback network, one duplicate is refused alike by all, the hashes agree and the owners are the players who asked), `DFSim.Core.Factory.World` (the seeded terrain), `Rules` (every result of building and removing), `Flow` (a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest), `Content` (the base content, every way a table or a machine is refused and the hash of a table) and `ContentRun` (content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, saves that name kinds and items by id and are refused by other content), `Furnace` (ore to plate to chest tick by tick, plates refused, a furnace that fills up, a miner feeding one directly), `Entities` (slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back) and `Save` (play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included).
+- It is kept up to date as slots change: every write to a slot marks it, and `Hash()` hashes the marked slots only, growing the cache when a slot is appended (see [Hashing a state](determinism.md#hashing-a-state)).
+- The terrain is hashed once, when the world is made or loaded.
+- `HashFromScratch()` computes the same value over every slot. The test `DFSim.Core.Factory.Hash` checks the two after every tick of random games, of a line that smelts and delivers, of a loaded save and of an injected item. A new write to a slot that does not mark it fails that test.
+- The hash cache lives in a mutable member, so two calls to `Hash()` must not overlap on different threads.
+
+### Save and load
+
+Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and item by its permanent id. One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
+
+`Load` rejects a state that could not have been saved:
+
+- **Content:** made with other content, kinds or items the content does not have.
+- **Slots:** a miner on bare ground, an unknown direction, a free slot with an owner, a facing or anything in it, two structures on a cell, a cell off the map, more slots than cells.
+- **Stacks:** a stack over its limit, a stack of no item with some in it or of an item with none, an input stack of an item the machine does not take, an output stack of an item it does not make, a stack a machine does not have.
+- **Work:** a batch in a machine that does no work, or past its length.
+- **Free list:** one that loops, runs off the slots, holds a taken slot or leaves a free one out.
+
+## Running it
+
+- **`ReplayTool factory`** records a random game of building and removing, aimed past the edges and at taken tiles on purpose so that refusals are part of it. It snapshots the world partway, restores the bytes into another simulation and checks the rest of the game against the full run. Its output is in `golden.txt` and compared across the six builds.
+- **On the lockstep layer.** The factory runs like any `ISimulation`: build `FFactorySimulation` from the session seed in the factory function and queue `FCommand`s of type `EFactoryCommand`. The lockstep layer stamps who sent each command, so a building's owner is the player who asked.
+- **Smoke test.** `Scripts/RunListenServerSmoke.py --factory` plays it over two real processes. Both players keep building a miner, belt, furnace, belt and chest line; whoever's command comes first in the agreed order wins and the other's is refused, alike on both. Both must end with the same checksums, five buildings and ore mined, smelted and stored. With `--late` the client joins the running factory through a snapshot.
+
+## Tests
+
+- `DFSim.Runtime.Factory.Game`: three players build the line in turns through the loopback network, one duplicate is refused alike by all, the hashes agree and the owners are the players who asked.
+- `DFSim.Core.Factory.World`: the seeded terrain.
+- `Rules`: every result of building and removing.
+- `Flow`: a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest.
+- `Furnace`: ore to plate to chest tick by tick, plates refused, a furnace that fills up, a miner feeding one directly.
+- `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
+- `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
+- `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
+- `Save`: play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included.

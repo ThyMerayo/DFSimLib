@@ -25,6 +25,19 @@ Automation tests live in `Source/DFSimCore/Private/Tests` under the `DFSim.Core`
 
 ## Replays and cross-platform checks
 
-A replay (`Replay/Replay.h`) is the seed, the commands of every tick and a state checksum every N ticks, in an explicit little-endian, versioned byte format. `RunReplay` feeds it to any simulation that provides `Step(const FCommand*, int32)` and `Hash()`. `Testing/ToySim.h` is a placeholder simulation that exercises the same machinery until the real one exists; changing its rules changes every golden checksum.
+### Replays
 
-`python Scripts/CompareReplayChecksums.py` builds `Tools/ReplayTool` outside Unreal with every compiler it finds (MSVC, clang-cl, clang++, g++, at several optimization levels), records seeded games and plays lockstep games with each and requires byte-identical output, equal to `Tools/ReplayTool/golden.txt`. It also has each build verify a replay saved by the first one. Run it on every platform you ship on; `--update-golden` rewrites the golden file, only for an intentional change to the simulation rules.
+A replay (`Replay/Replay.h`) is the seed, the commands of every tick and a state checksum every N ticks, in an explicit little-endian, versioned byte format.
+
+- `RunReplay` feeds it to any simulation that provides `Step(const FCommand*, int32)` and `Hash()`.
+- `Testing/ToySim.h` is a placeholder simulation that exercises the same machinery until the real one exists. Changing its rules changes every golden checksum.
+
+### Cross-compiler comparison
+
+`python Scripts/CompareReplayChecksums.py` builds `Tools/ReplayTool` outside Unreal with every compiler it finds (MSVC, clang-cl, clang++, g++, at several optimization levels). It records seeded games and plays lockstep games with each, and requires:
+
+- byte-identical output from every build;
+- output equal to `Tools/ReplayTool/golden.txt`;
+- that each build verifies a replay saved by the first one.
+
+Run it on every platform you ship on. `--update-golden` rewrites the golden file, only for an intentional change to the simulation rules.
