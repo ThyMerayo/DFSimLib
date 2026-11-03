@@ -20,13 +20,22 @@ namespace DFSim
 		Count
 	};
 
-	// What travels on belts and is stored in chests
+	// The runtime items of the base content (FContent::MakeBase): the position of each row of its table of items, counting from 1, since 0 is no item. Like
+	// EBuilding, the names exist for the view, the bot and the tests; the simulation goes through the table.
 	enum class EItem : uint8
 	{
 		None = 0,
 		Ore,
 		Plate,
 		Count
+	};
+
+	// One kind of item: a row of the table of items. The id is permanent, never reused and never renumbered, and is what saves refer to; the runtime index (the
+	// position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this item one slot of a storage holds.
+	struct FItemDef
+	{
+		uint16 Id = 0;
+		uint16 StackSize = 100;
 	};
 
 	// The components a kind is made of. Each has its own table of parameters and its own state in a structure, and a row of the table of kinds refers to the
@@ -41,28 +50,30 @@ namespace DFSim
 		uint8 Interval = 4;
 	};
 
-	// Takes items in and keeps them, up to Capacity of each kind (a chest)
+	// Takes items in and keeps them in Slots stacks, each of one kind of item and up to the stack size of that item (a chest). An item goes into the first stack
+	// of its kind with room, or else the first empty stack.
 	struct FStorageParams
 	{
-		uint32 Capacity = 1000000;
+		uint8 Slots = 8;
 	};
 
 	// Turns Input items into Output items, one at a time: starts a batch when it has an input and room for the output, finishes it Ticks ticks later, and hands
-	// outputs on to what it faces every OutputInterval ticks (a furnace). Progress counts up to Ticks - 1, so Ticks is at least 2 and at most 255.
+	// outputs on to what it faces every OutputInterval ticks (a furnace). Progress counts up to Ticks - 1, so Ticks is at least 2 and at most 255. Input and
+	// Output are runtime indices of items.
 	struct FProducerParams
 	{
-		EItem Input = EItem::None;
-		EItem Output = EItem::None;
+		uint16 Input = 0;
+		uint16 Output = 0;
 		uint8 Ticks = 2;
 		uint8 InputMax = 1;
 		uint8 OutputMax = 1;
 		uint8 OutputInterval = 4;
 	};
 
-	// Puts one item of Item on whatever the structure faces every Interval ticks (a miner)
+	// Puts one item of Item (the runtime index of an item) on whatever the structure faces every Interval ticks (a miner)
 	struct FMinerParams
 	{
-		EItem Item = EItem::None;
+		uint16 Item = 0;
 		uint8 Interval = 16;
 	};
 
@@ -89,13 +100,14 @@ namespace DFSim
 		NoKinds,
 		BadId,
 		IdsNotAscending,
+		BadItem,
 		BadReference,
 		NoComponents,
 		BadCombination,
 		BadParameter
 	};
 
-	// The content of a game: the table of kinds and the tables of parameters of their components. It is immutable once made (nothing writes to it after
+	// The content of a game: the table of items, the table of kinds and the tables of parameters of their components. It is immutable once made (nothing writes to it after
 	// construction), is handed to the simulation and not kept in a global, so tests can use several, and no pointer into it is ever stored in state. Its hash
 	// goes into the hash of the simulation and into its saves, which refuse to load into different content.
 	//
@@ -104,26 +116,35 @@ namespace DFSim
 	class FContent
 	{
 	public:
-		// The kinds of the factory: a belt, a miner (on ore only), a furnace that turns ore into plates and a chest, with the ids and indices of EBuilding
+		// The items and kinds of the factory: ore and plates, and a belt, a miner (on ore only), a furnace that turns ore into plates and a chest, with the ids
+		// and indices of EItem and EBuilding
 		[[nodiscard]] static FContent MakeBase()
 		{
 			FContent Content;
+			FItemDef Ore;
+			Ore.Id = static_cast<uint16>(EItem::Ore);
+			Ore.StackSize = 100;
+			Content.AddItem(Ore);
+			FItemDef Plate;
+			Plate.Id = static_cast<uint16>(EItem::Plate);
+			Plate.StackSize = 100;
+			Content.AddItem(Plate);
 			FConduitParams Conduit;
 			Conduit.Interval = 4;
 			Content.Conduits.Add(Conduit);
 			FStorageParams Storage;
-			Storage.Capacity = 1000000;
+			Storage.Slots = 8;
 			Content.Storages.Add(Storage);
 			FProducerParams Producer;
-			Producer.Input = EItem::Ore;
-			Producer.Output = EItem::Plate;
+			Producer.Input = static_cast<uint16>(EItem::Ore);
+			Producer.Output = static_cast<uint16>(EItem::Plate);
 			Producer.Ticks = 32;
 			Producer.InputMax = 4;
 			Producer.OutputMax = 4;
 			Producer.OutputInterval = 4;
 			Content.Producers.Add(Producer);
 			FMinerParams Miner;
-			Miner.Item = EItem::Ore;
+			Miner.Item = static_cast<uint16>(EItem::Ore);
 			Miner.Interval = 16;
 			Content.Miners.Add(Miner);
 
@@ -147,12 +168,47 @@ namespace DFSim
 			return Content;
 		}
 
-		// The tables, for building content other than the base: add parameters first, then the rows that use them, in ascending order of id
+		// The tables, for building content other than the base: add items and parameters first, then the rows that use them, in ascending order of id. AddItem and
+		// AddKind return the runtime index.
+		int32 AddItem(const FItemDef& Def) { return Items.Add(Def) + 1; }
 		int32 AddConduit(const FConduitParams& Params) { return Conduits.Add(Params); }
 		int32 AddStorage(const FStorageParams& Params) { return Storages.Add(Params); }
 		int32 AddProducer(const FProducerParams& Params) { return Producers.Add(Params); }
 		int32 AddMiner(const FMinerParams& Params) { return Miners.Add(Params); }
 		int32 AddKind(const FStructureDef& Def) { return Defs.Add(Def) + 1; }
+
+		// How many items there are; their runtime indices are 1 to this
+		[[nodiscard]] int32 NumItems() const { return Items.Num(); }
+
+		// Whether Item is the runtime index of an item
+		[[nodiscard]] bool IsItem(uint32 Item) const { return Item >= 1 && Item <= static_cast<uint32>(Items.Num()); }
+
+		// The row of a runtime index of an item, which must be one
+		[[nodiscard]] const FItemDef& GetItem(uint32 Item) const { return Items[static_cast<int32>(Item) - 1]; }
+
+		// The runtime index of the item with a permanent id, or 0 when there is none
+		[[nodiscard]] uint32 FindItemById(uint32 Id) const
+		{
+			for (int32 Index = 0; Index < Items.Num(); ++Index)
+			{
+				if (Items[Index].Id == Id)
+				{
+					return static_cast<uint32>(Index) + 1;
+				}
+			}
+			return 0;
+		}
+
+		// The most stacks any storage has: how many each slot of the simulation keeps room for
+		[[nodiscard]] int32 MaxStorageSlots() const
+		{
+			int32 Most = 0;
+			for (int32 Index = 0; Index < Storages.Num(); ++Index)
+			{
+				Most = Storages[Index].Slots > Most ? Storages[Index].Slots : Most;
+			}
+			return Most;
+		}
 
 		// How many kinds there are; the runtime indices are 1 to this
 		[[nodiscard]] int32 Num() const { return Defs.Num(); }
@@ -182,7 +238,7 @@ namespace DFSim
 			return 0;
 		}
 
-		// Checks everything the simulation relies on: ids are not zero and ascend, every index a row holds exists, every kind has a component to do something
+		// Checks everything the simulation relies on: ids of items and kinds are not zero and ascend, stacks hold something, every index a row holds exists, every kind has a component to do something
 		// with and no more than one that holds items, and the parameters fit what they are used in (items exist, counters of a byte are not zero where that would stall or wrap, nothing a miner or
 		// producer needs is missing). A table that passes cannot make the simulation read outside an array or loop.
 		[[nodiscard]] EContentError Validate() const
@@ -190,6 +246,22 @@ namespace DFSim
 			if (Defs.Num() == 0 || Defs.Num() > 255)
 			{
 				return EContentError::NoKinds;
+			}
+			// Items are held in 16 bits, and a stack of none could never hold the item it was made for
+			if (Items.Num() > 65535)
+			{
+				return EContentError::BadItem;
+			}
+			for (int32 Index = 0; Index < Items.Num(); ++Index)
+			{
+				if (Items[Index].Id == 0 || Items[Index].StackSize == 0)
+				{
+					return EContentError::BadItem;
+				}
+				if (Index > 0 && Items[Index].Id <= Items[Index - 1].Id)
+				{
+					return EContentError::BadItem;
+				}
 			}
 			for (int32 Index = 0; Index < Defs.Num(); ++Index)
 			{
@@ -226,8 +298,7 @@ namespace DFSim
 			}
 			for (int32 Index = 0; Index < Storages.Num(); ++Index)
 			{
-				// The count of an item in a chest is a u32 that is only ever increased by one while below the capacity
-				if (Storages[Index].Capacity == 0)
+				if (Storages[Index].Slots == 0)
 				{
 					return EContentError::BadParameter;
 				}
@@ -254,6 +325,12 @@ namespace DFSim
 		[[nodiscard]] uint64 Hash() const
 		{
 			FStateHasher Hasher;
+			Hasher.AddU32(static_cast<uint32>(Items.Num()));
+			for (int32 Index = 0; Index < Items.Num(); ++Index)
+			{
+				Hasher.AddU16(Items[Index].Id);
+				Hasher.AddU16(Items[Index].StackSize);
+			}
 			Hasher.AddU32(static_cast<uint32>(Defs.Num()));
 			for (int32 Index = 0; Index < Defs.Num(); ++Index)
 			{
@@ -273,14 +350,14 @@ namespace DFSim
 			Hasher.AddU32(static_cast<uint32>(Storages.Num()));
 			for (int32 Index = 0; Index < Storages.Num(); ++Index)
 			{
-				Hasher.AddU32(Storages[Index].Capacity);
+				Hasher.AddU8(Storages[Index].Slots);
 			}
 			Hasher.AddU32(static_cast<uint32>(Producers.Num()));
 			for (int32 Index = 0; Index < Producers.Num(); ++Index)
 			{
 				const FProducerParams& Producer = Producers[Index];
-				Hasher.AddU8(static_cast<uint8>(Producer.Input));
-				Hasher.AddU8(static_cast<uint8>(Producer.Output));
+				Hasher.AddU16(Producer.Input);
+				Hasher.AddU16(Producer.Output);
 				Hasher.AddU8(Producer.Ticks);
 				Hasher.AddU8(Producer.InputMax);
 				Hasher.AddU8(Producer.OutputMax);
@@ -289,7 +366,7 @@ namespace DFSim
 			Hasher.AddU32(static_cast<uint32>(Miners.Num()));
 			for (int32 Index = 0; Index < Miners.Num(); ++Index)
 			{
-				Hasher.AddU8(static_cast<uint8>(Miners[Index].Item));
+				Hasher.AddU16(Miners[Index].Item);
 				Hasher.AddU8(Miners[Index].Interval);
 			}
 			return Hasher.Finish();
@@ -298,8 +375,7 @@ namespace DFSim
 	private:
 		[[nodiscard]] static bool IsIndex(int32 Index, int32 Count) { return Index >= -1 && Index < Count; }
 
-		[[nodiscard]] static bool IsItem(EItem Item) { return Item != EItem::None && Item < EItem::Count; }
-
+		TArray<FItemDef> Items;
 		TArray<FStructureDef> Defs;
 		TArray<FConduitParams> Conduits;
 		TArray<FStorageParams> Storages;
