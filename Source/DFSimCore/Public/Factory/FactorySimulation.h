@@ -55,14 +55,14 @@ namespace DFSim
 		uint8 Ore = 0;
 
 		// What stands on it, as the runtime index of its kind (0: nothing); Direction and Owner are zero while there is nothing
-		uint16 Building = 0;
+		KindIndex Building = 0;
 		uint8 Direction = 0;
 
 		// The player who built it
-		uint16 Owner = 0;
+		PlayerIndex Owner = 0;
 
 		// On a belt: the runtime index of the item it carries, 0 if none (one at a time)
-		uint16 Item = 0;
+		ItemIndex Item = 0;
 
 		// In a chest: how many items it holds in all (GetStored says how many of one item)
 		uint32 Stored = 0;
@@ -78,7 +78,7 @@ namespace DFSim
 	// of the slot on, so a reference kept past that is refused (see IsAlive) and cannot reach whatever is built in the slot next.
 	struct FEntityId
 	{
-		int32 Index = -1;
+		EntitySlot Index = -1;
 		uint32 Generation = 0;
 
 		[[nodiscard]] bool IsValid() const { return Index >= 0; }
@@ -89,19 +89,19 @@ namespace DFSim
 	struct FEntityHeader
 	{
 		uint32 Generation = 0;
-		int32 Cell = -1;
-		int32 NextFree = -1;
+		GridCell Cell = -1;
+		EntitySlot NextFree = -1;
 		// The runtime index of the kind, 0 for a free slot
-		uint16 Kind = 0;
-		uint16 Owner = 0;
+		KindIndex Kind = 0;
+		PlayerIndex Owner = 0;
 		uint8 Direction = 0;
 	};
 
 	// One stack of a storage: the runtime index of the item (0 when the stack is empty) and how many there are, up to the stack size of the item
 	struct FStack
 	{
-		uint16 Item = 0;
-		uint16 Count = 0;
+		ItemIndex Item = 0;
+		ItemCount Count = 0;
 	};
 
 	// The state of a furnace: the ore waiting, how far along the batch being smelted is (zero: none) and the plates waiting to go out
@@ -191,10 +191,10 @@ namespace DFSim
 		// What is on a cell: the terrain and the structure that stands there, if any
 		[[nodiscard]] FTile GetTile(int32 X, int32 Y) const
 		{
-			const int32 Cell = IndexOf(X, Y);
+			const GridCell Cell = IndexOf(X, Y);
 			FTile Tile;
 			Tile.Ore = Ore[Cell];
-			const int32 Slot = CellEntity[Cell];
+			const EntitySlot Slot = CellEntity[Cell];
 			if (Slot >= 0)
 			{
 				const FEntityHeader& Header = Entities.Headers[Slot];
@@ -220,7 +220,7 @@ namespace DFSim
 			{
 				return 0;
 			}
-			const int32 Slot = CellEntity[IndexOf(X, Y)];
+			const EntitySlot Slot = CellEntity[IndexOf(X, Y)];
 			uint32 Total = 0;
 			for (int32 Index = 0; Index < Stride; ++Index)
 			{
@@ -268,7 +268,7 @@ namespace DFSim
 		[[nodiscard]] int32 CountItemsOnBelts() const
 		{
 			int32 Count = 0;
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				Count += Entities.BeltItems[Slot] != 0 ? 1 : 0;
 			}
@@ -278,7 +278,7 @@ namespace DFSim
 		[[nodiscard]] int32 CountBuildings() const
 		{
 			int32 Count = 0;
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				Count += Entities.Headers[Slot].Kind != 0 ? 1 : 0;
 			}
@@ -293,12 +293,12 @@ namespace DFSim
 			{
 				return false;
 			}
-			const int32 Slot = CellEntity[IndexOf(X, Y)];
+			const EntitySlot Slot = CellEntity[IndexOf(X, Y)];
 			if (Slot < 0 || !HasConduit(Slot) || Entities.BeltItems[Slot] != 0)
 			{
 				return false;
 			}
-			Entities.BeltItems[Slot] = static_cast<uint16>(Item);
+			Entities.BeltItems[Slot] = static_cast<ItemIndex>(Item);
 			EntityHash.MarkDirty(Slot);
 			return true;
 		}
@@ -338,7 +338,7 @@ namespace DFSim
 		// cache lives in a mutable member: the result is the same as HashFromScratch, but two calls must not overlap on different threads.
 		[[nodiscard]] uint64 Hash() const override
 		{
-			const uint64 SlotSum = EntityHash.Refresh([this](int32 Slot) { return HashSlot(Slot); }, [this](int32 Slot) { PrefetchSlot(Slot); });
+			const uint64 SlotSum = EntityHash.Refresh([this](EntitySlot Slot) { return HashSlot(Slot); }, [this](EntitySlot Slot) { PrefetchSlot(Slot); });
 			return Combine(SlotSum);
 		}
 
@@ -346,7 +346,7 @@ namespace DFSim
 		[[nodiscard]] uint64 HashFromScratch() const
 		{
 			uint64 SlotSum = 0;
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				SlotSum += HashSlot(Slot);
 			}
@@ -369,11 +369,11 @@ namespace DFSim
 			Out.WriteU64(ContentHash);
 			Out.WriteU32(static_cast<uint32>(Entities.FreeHead));
 			Out.WriteU32(static_cast<uint32>(Entities.Num()));
-			for (int32 Cell = 0; Cell < TileCount; ++Cell)
+			for (GridCell Cell = 0; Cell < TileCount; ++Cell)
 			{
 				Out.WriteU8(Ore[Cell]);
 			}
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				const FEntityHeader& Header = Entities.Headers[Slot];
 				Out.WriteU32(Header.Generation);
@@ -384,11 +384,11 @@ namespace DFSim
 				Out.WriteU8(Header.Direction);
 				Out.WriteU16(Header.Owner);
 				// Items by their permanent id, and 0 for none
-				Out.WriteU16(ItemId(Entities.BeltItems[Slot]));
+				Out.WriteU16(IdOfItem(Entities.BeltItems[Slot]));
 				for (int32 Index = 0; Index < Stride; ++Index)
 				{
 					const FStack& Stack = Entities.Stacks[Slot * Stride + Index];
-					Out.WriteU16(ItemId(Stack.Item));
+					Out.WriteU16(IdOfItem(Stack.Item));
 					Out.WriteU16(Stack.Count);
 				}
 				Out.WriteU8(Entities.Furnaces[Slot].Input);
@@ -418,7 +418,7 @@ namespace DFSim
 			}
 			TArray<uint8> LoadedOre;
 			LoadedOre.Reserve(TileCount);
-			for (int32 Cell = 0; Cell < TileCount; ++Cell)
+			for (GridCell Cell = 0; Cell < TileCount; ++Cell)
 			{
 				LoadedOre.Add(In.ReadU8());
 				if (In.bFailed || LoadedOre[Cell] > 1)
@@ -429,12 +429,12 @@ namespace DFSim
 			FEntities Loaded;
 			TArray<int32> LoadedCells;
 			LoadedCells.Reserve(TileCount);
-			for (int32 Cell = 0; Cell < TileCount; ++Cell)
+			for (GridCell Cell = 0; Cell < TileCount; ++Cell)
 			{
 				LoadedCells.Add(-1);
 			}
 			int32 FreeSlots = 0;
-			for (int32 Slot = 0; Slot < static_cast<int32>(SlotCount); ++Slot)
+			for (EntitySlot Slot = 0; Slot < static_cast<int32>(SlotCount); ++Slot)
 			{
 				(void)Loaded.AddSlot(Stride);
 				FEntityHeader& Header = Loaded.Headers[Slot];
@@ -442,19 +442,19 @@ namespace DFSim
 				Header.Cell = static_cast<int32>(In.ReadU32());
 				Header.NextFree = static_cast<int32>(In.ReadU32());
 				// A saved id is mapped to the runtime index of the content it is loaded into, and one that content does not have is refused
-				const uint16 SavedId = In.ReadU16();
-				Header.Kind = static_cast<uint16>(Content.FindById(SavedId));
+				const KindId SavedId = In.ReadU16();
+				Header.Kind = static_cast<KindIndex>(Content.FindById(SavedId));
 				Header.Direction = In.ReadU8();
 				Header.Owner = In.ReadU16();
 				// A saved item id is mapped to the runtime index in the same way, and one the content does not have is refused
-				const uint16 BeltId = In.ReadU16();
-				Loaded.BeltItems[Slot] = static_cast<uint16>(Content.FindItemById(BeltId));
+				const ItemId BeltId = In.ReadU16();
+				Loaded.BeltItems[Slot] = static_cast<ItemIndex>(Content.FindItemById(BeltId));
 				bool bItemsKnown = BeltId == 0 || Loaded.BeltItems[Slot] != 0;
 				for (int32 Index = 0; Index < Stride; ++Index)
 				{
-					const uint16 StackId = In.ReadU16();
+					const ItemId StackId = In.ReadU16();
 					FStack& Stack = Loaded.Stacks[Slot * Stride + Index];
-					Stack.Item = static_cast<uint16>(Content.FindItemById(StackId));
+					Stack.Item = static_cast<ItemIndex>(Content.FindItemById(StackId));
 					Stack.Count = In.ReadU16();
 					bItemsKnown = bItemsKnown && (StackId == 0 || Stack.Item != 0);
 				}
@@ -487,7 +487,7 @@ namespace DFSim
 				Seen.Add(0);
 			}
 			int32 Listed = 0;
-			for (int32 Slot = LoadedFreeHead; Slot != -1; Slot = Loaded.Headers[Slot].NextFree)
+			for (EntitySlot Slot = LoadedFreeHead; Slot != -1; Slot = Loaded.Headers[Slot].NextFree)
 			{
 				if (Slot < 0 || Slot >= static_cast<int32>(SlotCount) || Loaded.Headers[Slot].Kind != 0 || Seen[Slot] != 0)
 				{
@@ -512,7 +512,7 @@ namespace DFSim
 			Ore = LoadedOre;
 			Entities = Loaded;
 			CellEntity = LoadedCells;
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				if (Entities.Headers[Slot].Kind != 0)
 				{
@@ -530,10 +530,10 @@ namespace DFSim
 		struct FEntities
 		{
 			TArray<FEntityHeader> Headers;
-			TArray<uint16> BeltItems;
+			TArray<ItemIndex> BeltItems;
 			TArray<FStack> Stacks;
 			TArray<FFurnaceState> Furnaces;
-			TArray<int32> Targets;
+			TArray<EntitySlot> Targets;
 
 			// The head of the list of free slots, or -1
 			int32 FreeHead = -1;
@@ -577,10 +577,10 @@ namespace DFSim
 		}
 
 		// The permanent id of an item, 0 for none
-		[[nodiscard]] uint16 ItemId(uint16 Item) const { return Item == 0 ? 0 : Content.GetItem(Item).Id; }
+		[[nodiscard]] ItemId IdOfItem(ItemIndex Item) const { return Item == 0 ? 0 : Content.GetItem(Item).Id; }
 
 		// The hash of the stacks of a slot, two to a word
-		[[nodiscard]] uint64 HashStacks(int32 Slot) const
+		[[nodiscard]] uint64 HashStacks(EntitySlot Slot) const
 		{
 			uint64 Hash = 0x9e3779b97f4a7c15ULL;
 			for (int32 Index = 0; Index < Stride; Index += 2)
@@ -601,7 +601,7 @@ namespace DFSim
 		[[nodiscard]] static uint64 HashTerrain(const TArray<uint8>& Terrain)
 		{
 			FStateHasher Hasher;
-			for (int32 Cell = 0; Cell < Terrain.Num(); ++Cell)
+			for (GridCell Cell = 0; Cell < Terrain.Num(); ++Cell)
 			{
 				Hasher.AddU8(Terrain[Cell]);
 			}
@@ -610,7 +610,7 @@ namespace DFSim
 
 		// The hash of one slot and which it is: every field, free slots too (their generation and the free list are state), packed into five words and mixed
 		// with four wide multiplies
-		[[nodiscard]] uint64 HashSlot(int32 Slot) const
+		[[nodiscard]] uint64 HashSlot(EntitySlot Slot) const
 		{
 			const FEntityHeader& Header = Entities.Headers[Slot];
 			const FFurnaceState& Furnace = Entities.Furnaces[Slot];
@@ -627,7 +627,7 @@ namespace DFSim
 		}
 
 		// Starts the read of what HashSlot will read of a slot
-		void PrefetchSlot(int32 Slot) const
+		void PrefetchSlot(EntitySlot Slot) const
 		{
 			Prefetch(&Entities.Headers[Slot]);
 			Prefetch(&Entities.BeltItems[Slot]);
@@ -641,10 +641,10 @@ namespace DFSim
 		// What a saved slot may hold. A free slot holds nothing but its generation and its place on the free list. A taken one is on a cell of the map and not
 		// on the free list, and holds known values only: an item only on a conduit, stock only in a storage and within its capacity, a batch only in a producer
 		// and within its limits, and a kind that needs ore only on ore, so that one state has exactly one set of bytes.
-		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, int32 Slot, const TArray<uint8>& Terrain) const
+		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Terrain) const
 		{
 			const FEntityHeader& Header = Loaded.Headers[Slot];
-			const uint16 Item = Loaded.BeltItems[Slot];
+			const ItemIndex Item = Loaded.BeltItems[Slot];
 			const FFurnaceState& Furnace = Loaded.Furnaces[Slot];
 			if (Header.Direction >= static_cast<uint8>(EDirection::Count))
 			{
@@ -716,7 +716,7 @@ namespace DFSim
 			{
 				return EFactoryResult::BadDirection;
 			}
-			const int32 Cell = IndexOf(Command.Args[0], Command.Args[1]);
+			const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
 			if (CellEntity[Cell] >= 0)
 			{
 				return EFactoryResult::Occupied;
@@ -725,10 +725,10 @@ namespace DFSim
 			{
 				return EFactoryResult::NeedsOre;
 			}
-			const int32 Slot = Allocate();
+			const EntitySlot Slot = Allocate();
 			FEntityHeader& Header = Entities.Headers[Slot];
 			Header.Cell = Cell;
-			Header.Kind = static_cast<uint16>(Command.Args[2]);
+			Header.Kind = static_cast<KindIndex>(Command.Args[2]);
 			Header.Direction = static_cast<uint8>(Command.Args[3]);
 			Header.Owner = Command.Player;
 			CellEntity[Cell] = Slot;
@@ -746,8 +746,8 @@ namespace DFSim
 			{
 				return EFactoryResult::OutOfBounds;
 			}
-			const int32 Cell = IndexOf(Command.Args[0], Command.Args[1]);
-			const int32 Slot = CellEntity[Cell];
+			const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
+			const EntitySlot Slot = CellEntity[Cell];
 			if (Slot < 0)
 			{
 				return EFactoryResult::Empty;
@@ -780,12 +780,12 @@ namespace DFSim
 		{
 			if (Entities.FreeHead >= 0)
 			{
-				const int32 Slot = Entities.FreeHead;
+				const EntitySlot Slot = Entities.FreeHead;
 				Entities.FreeHead = Entities.Headers[Slot].NextFree;
 				Entities.Headers[Slot].NextFree = -1;
 				return Slot;
 			}
-			const int32 Slot = Entities.AddSlot(Stride);
+			const EntitySlot Slot = Entities.AddSlot(Stride);
 			EntityHash.Grow(Entities.Num());
 			return Slot;
 		}
@@ -809,14 +809,14 @@ namespace DFSim
 		}
 
 		// Works out which slot a structure faces: the one on the cell ahead of it, if any
-		void Relink(int32 Slot)
+		void Relink(EntitySlot Slot)
 		{
 			const int32 Next = Ahead(Entities.Headers[Slot].Cell, Entities.Headers[Slot].Direction);
 			Entities.Targets[Slot] = Next < 0 ? -1 : CellEntity[Next];
 		}
 
 		// Works out again what the structures on the four cells around a cell face, after a structure was placed or taken down on it
-		void RelinkAround(int32 Cell)
+		void RelinkAround(GridCell Cell)
 		{
 			for (uint8 Direction = 0; Direction < static_cast<uint8>(EDirection::Count); ++Direction)
 			{
@@ -829,13 +829,13 @@ namespace DFSim
 		}
 
 		// The row of a structure's kind: the slot must be taken
-		[[nodiscard]] const FStructureDef& DefOf(int32 Slot) const { return Content.GetDef(Entities.Headers[Slot].Kind); }
+		[[nodiscard]] const FStructureDef& DefOf(EntitySlot Slot) const { return Content.GetDef(Entities.Headers[Slot].Kind); }
 
-		[[nodiscard]] bool HasConduit(int32 Slot) const { return Entities.Headers[Slot].Kind != 0 && DefOf(Slot).Conduit >= 0; }
+		[[nodiscard]] bool HasConduit(EntitySlot Slot) const { return Entities.Headers[Slot].Kind != 0 && DefOf(Slot).Conduit >= 0; }
 
 		// The index in Stacks of the stack of a storage that an item would go into: the first of its kind with room, or else the first empty one; -1 when it is
 		// full. The empty stacks are all after the others, since nothing leaves a storage.
-		[[nodiscard]] int32 StackFor(int32 Slot, uint16 Item) const
+		[[nodiscard]] int32 StackFor(EntitySlot Slot, ItemIndex Item) const
 		{
 			const int32 Slots = Content.GetStorage(DefOf(Slot)).Slots;
 			const uint32 Size = Content.GetItem(Item).StackSize;
@@ -851,7 +851,7 @@ namespace DFSim
 		}
 
 		// Whether a storage or a producer in Target takes this item now; conduits are judged apart, as the moves are collected
-		[[nodiscard]] bool TakesNow(int32 Target, uint16 Item) const
+		[[nodiscard]] bool TakesNow(EntitySlot Target, ItemIndex Item) const
 		{
 			if (Entities.Headers[Target].Kind == 0)
 			{
@@ -871,7 +871,7 @@ namespace DFSim
 		}
 
 		// Hands the item to the storage or producer in Target, which must take it
-		void Give(int32 Target, uint16 Item)
+		void Give(EntitySlot Target, ItemIndex Item)
 		{
 			EntityHash.MarkDirty(Target);
 			if (DefOf(Target).Producer >= 0)
@@ -891,21 +891,21 @@ namespace DFSim
 			// made after, the sources being cleared with them. A storage or producer has no such question and fills at once.
 			TArray<int32> Sources;
 			TArray<int32> Targets;
-			TArray<uint16> Items;
+			TArray<ItemIndex> Items;
 			TArray<uint8> Claimed;
 			Claimed.Reserve(Entities.Num());
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				Claimed.Add(0);
 			}
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				if (Entities.Headers[Slot].Kind == 0)
 				{
 					continue;
 				}
 				const FStructureDef& Def = DefOf(Slot);
-				uint16 Item = 0;
+				ItemIndex Item = 0;
 				if (Def.Conduit >= 0)
 				{
 					if (Tick % Content.GetConduit(Def).Interval == 0)
@@ -925,7 +925,7 @@ namespace DFSim
 				{
 					continue;
 				}
-				const int32 Target = Entities.Targets[Slot];
+				const EntitySlot Target = Entities.Targets[Slot];
 				if (Target < 0)
 				{
 					continue;
@@ -966,7 +966,7 @@ namespace DFSim
 
 		void Mine()
 		{
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				if (Entities.Headers[Slot].Kind == 0)
 				{
@@ -978,12 +978,12 @@ namespace DFSim
 					continue;
 				}
 				const FMinerParams& Miner = Content.GetMiner(Def);
-				const int32 Target = Entities.Targets[Slot];
+				const EntitySlot Target = Entities.Targets[Slot];
 				if (Target < 0 || Tick % Miner.Interval != 0)
 				{
 					continue;
 				}
-				const uint16 Item = Miner.Item;
+				const ItemIndex Item = Miner.Item;
 				if (HasConduit(Target) && Entities.BeltItems[Target] == 0)
 				{
 					Entities.BeltItems[Target] = Item;
@@ -1000,7 +1000,7 @@ namespace DFSim
 
 		void Produce()
 		{
-			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
+			for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
 				if (Entities.Headers[Slot].Kind == 0)
 				{
@@ -1042,7 +1042,7 @@ namespace DFSim
 		// The terrain: one value per cell, 1 where there is ore
 		TArray<uint8> Ore;
 		// Which slot stands on each cell, or -1: derived from the headers, so neither saved nor hashed
-		TArray<int32> CellEntity;
+		TArray<EntitySlot> CellEntity;
 		FEntities Entities;
 		uint64 TerrainHash = 0;
 		// The sum of the slots' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a slot marks it.

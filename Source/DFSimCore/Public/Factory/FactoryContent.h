@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Factory/FactoryTypes.h"
 #include "Hash/StateHasher.h"
 
 namespace DFSim
@@ -34,8 +35,8 @@ namespace DFSim
 	// position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this item one slot of a storage holds.
 	struct FItemDef
 	{
-		uint16 Id = 0;
-		uint16 StackSize = 100;
+		ItemId Id = 0;
+		ItemCount StackSize = 100;
 	};
 
 	// The components a kind is made of. Each has its own table of parameters and its own state in a structure, and a row of the table of kinds refers to the
@@ -62,8 +63,8 @@ namespace DFSim
 	// Output are runtime indices of items.
 	struct FProducerParams
 	{
-		uint16 Input = 0;
-		uint16 Output = 0;
+		ItemIndex Input = 0;
+		ItemIndex Output = 0;
 		uint8 Ticks = 2;
 		uint8 InputMax = 1;
 		uint8 OutputMax = 1;
@@ -73,7 +74,7 @@ namespace DFSim
 	// Puts one item of Item (the runtime index of an item) on whatever the structure faces every Interval ticks (a miner)
 	struct FMinerParams
 	{
-		uint16 Item = 0;
+		ItemIndex Item = 0;
 		uint8 Interval = 16;
 	};
 
@@ -81,16 +82,16 @@ namespace DFSim
 	// position in the table, counting from 1) is what the state and the commands hold. What the row has is the components it uses, and a placement rule.
 	struct FStructureDef
 	{
-		uint16 Id = 0;
+		KindId Id = 0;
 
 		// Whether it can only be placed where there is ore
 		bool bRequiresOre = false;
 
 		// Indices into the tables of component parameters, or -1
-		int16 Conduit = -1;
-		int16 Storage = -1;
-		int16 Producer = -1;
-		int16 Miner = -1;
+		ParamRow Conduit = -1;
+		ParamRow Storage = -1;
+		ParamRow Producer = -1;
+		ParamRow Miner = -1;
 	};
 
 	// The reasons a table of content is refused
@@ -122,11 +123,11 @@ namespace DFSim
 		{
 			FContent Content;
 			FItemDef Ore;
-			Ore.Id = static_cast<uint16>(EItem::Ore);
+			Ore.Id = static_cast<ItemId>(EItem::Ore);
 			Ore.StackSize = 100;
 			Content.AddItem(Ore);
 			FItemDef Plate;
-			Plate.Id = static_cast<uint16>(EItem::Plate);
+			Plate.Id = static_cast<ItemId>(EItem::Plate);
 			Plate.StackSize = 100;
 			Content.AddItem(Plate);
 			FConduitParams Conduit;
@@ -136,33 +137,33 @@ namespace DFSim
 			Storage.Slots = 8;
 			Content.Storages.Add(Storage);
 			FProducerParams Producer;
-			Producer.Input = static_cast<uint16>(EItem::Ore);
-			Producer.Output = static_cast<uint16>(EItem::Plate);
+			Producer.Input = static_cast<ItemIndex>(EItem::Ore);
+			Producer.Output = static_cast<ItemIndex>(EItem::Plate);
 			Producer.Ticks = 32;
 			Producer.InputMax = 4;
 			Producer.OutputMax = 4;
 			Producer.OutputInterval = 4;
 			Content.Producers.Add(Producer);
 			FMinerParams Miner;
-			Miner.Item = static_cast<uint16>(EItem::Ore);
+			Miner.Item = static_cast<ItemIndex>(EItem::Ore);
 			Miner.Interval = 16;
 			Content.Miners.Add(Miner);
 
 			FStructureDef Belt;
-			Belt.Id = static_cast<uint16>(EBuilding::Belt);
+			Belt.Id = static_cast<KindId>(EBuilding::Belt);
 			Belt.Conduit = 0;
 			Content.Defs.Add(Belt);
 			FStructureDef MinerDef;
-			MinerDef.Id = static_cast<uint16>(EBuilding::Miner);
+			MinerDef.Id = static_cast<KindId>(EBuilding::Miner);
 			MinerDef.bRequiresOre = true;
 			MinerDef.Miner = 0;
 			Content.Defs.Add(MinerDef);
 			FStructureDef Furnace;
-			Furnace.Id = static_cast<uint16>(EBuilding::Furnace);
+			Furnace.Id = static_cast<KindId>(EBuilding::Furnace);
 			Furnace.Producer = 0;
 			Content.Defs.Add(Furnace);
 			FStructureDef Chest;
-			Chest.Id = static_cast<uint16>(EBuilding::Chest);
+			Chest.Id = static_cast<KindId>(EBuilding::Chest);
 			Chest.Storage = 0;
 			Content.Defs.Add(Chest);
 			return Content;

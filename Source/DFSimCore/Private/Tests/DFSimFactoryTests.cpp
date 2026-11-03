@@ -363,13 +363,13 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 			OreTile = Index;
 		}
 	}
-	const uint8 BeltKind = static_cast<uint8>(EBuilding::Belt);
-	const uint8 ChestKind = static_cast<uint8>(EBuilding::Chest);
-	const uint8 FurnaceKind = static_cast<uint8>(EBuilding::Furnace);
-	const uint8 MinerKind = static_cast<uint8>(EBuilding::Miner);
+	const uint8 BeltKind = static_cast<KindIndex>(EBuilding::Belt);
+	const uint8 ChestKind = static_cast<KindIndex>(EBuilding::Chest);
+	const uint8 FurnaceKind = static_cast<KindIndex>(EBuilding::Furnace);
+	const uint8 MinerKind = static_cast<KindIndex>(EBuilding::Miner);
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		const int32 At = AppendSlot(Bad, static_cast<uint8>(EBuilding::Count), BareTile);
+		const int32 At = AppendSlot(Bad, static_cast<KindIndex>(EBuilding::Count), BareTile);
 		(void)At;
 		ExpectRefused(TEXT("An unknown building"), Bad);
 	}
