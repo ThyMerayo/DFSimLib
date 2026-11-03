@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Factory/FactoryContent.h"
 #include "Hash/IncrementalHash.h"
 #include "Hash/StateHasher.h"
 #include "Lockstep/Simulation.h"
@@ -13,16 +14,6 @@
 
 namespace DFSim
 {
-	enum class EBuilding : uint8
-	{
-		None = 0,
-		Belt,
-		Miner,
-		Furnace,
-		Chest,
-		Count
-	};
-
 	// The way a building faces; belts carry items that way
 	enum class EDirection : uint8
 	{
@@ -33,19 +24,10 @@ namespace DFSim
 		Count
 	};
 
-	// What travels on belts and is stored in chests
-	enum class EItem : uint8
-	{
-		None = 0,
-		Ore,
-		Plate,
-		Count
-	};
-
 	// The Type of the commands the factory understands. Args are listed per command; anything else is refused.
 	enum class EFactoryCommand : uint16
 	{
-		// X, Y, EBuilding, EDirection: build on an empty tile
+		// X, Y, kind (the runtime index of a row of the content, see EBuilding for the base content), EDirection: build on an empty tile
 		Place = 1,
 
 		// X, Y: take down whatever stands on the tile
@@ -72,8 +54,8 @@ namespace DFSim
 		// Terrain: whether there is ore under the tile, which a miner needs
 		uint8 Ore = 0;
 
-		// What stands on it; Direction and Owner are zero while there is nothing
-		uint8 Building = 0;
+		// What stands on it, as the runtime index of its kind (0: nothing); Direction and Owner are zero while there is nothing
+		uint16 Building = 0;
 		uint8 Direction = 0;
 
 		// The player who built it
@@ -110,9 +92,10 @@ namespace DFSim
 		uint32 Generation = 0;
 		int32 Cell = -1;
 		int32 NextFree = -1;
-		uint8 Kind = 0;
-		uint8 Direction = 0;
+		// The runtime index of the kind, 0 for a free slot
+		uint16 Kind = 0;
 		uint16 Owner = 0;
+		uint8 Direction = 0;
 	};
 
 	// The state of the structures that store items: how many ore and how many plates a chest holds
@@ -140,23 +123,24 @@ namespace DFSim
 	// to the same building. Three things are derived and neither saved nor hashed: the grid that says which slot stands on each cell, and for each structure
 	// the slot it faces (its link), both worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the grid.
 	//
-	// A tick first carries out the commands, then moves the items, lets the miners produce and the furnaces smelt, each going through the slots in order:
-	//  - Every MoveInterval ticks each belt hands its item to the structure it faces: a belt that holds nothing, or a chest
-	//    with room. Whether a belt is free is judged on how the belts stood when the move began, so a full line does
-	//    not shift as one: only the item at its head leaves and the gap travels back along the belt. When several belts
-	//    face the same free belt the one with the lowest slot wins and the others wait.
-	//  - Every MineInterval ticks each miner puts one ore on the structure it faces, if that is a belt that holds nothing, a
-	//    chest with room or a furnace that is not full; otherwise it skips that turn.
-	//  - A furnace takes ore only. It starts a batch when it has ore and room for the plate, turns one ore into one
-	//    plate in SmeltTicks ticks and, with the belts' moves, passes plates on to the structure it faces like a belt does.
-	// A chest takes any item and counts each kind; nothing leaves it yet.
+	// What a kind of structure is and does comes from the content (FContent): a table of kinds, each made of components with their parameters. The simulation
+	// never asks which kind a structure is, only which components its row has, and goes through its systems in a fixed order, each through the slots in order:
+	//  - Every Interval ticks (of its conduit) a conduit, such as a belt, hands its item to the structure it faces: a conduit that holds nothing, a storage
+	//    with room or a producer that takes the item. Whether a conduit is free is judged on how they stood when the move began, so a full line does not shift
+	//    as one: only the item at its head leaves and the gap travels back. When several conduits face the same free one the one with the lowest slot wins
+	//    and the others wait. A producer hands its outputs on in the same moves, every OutputInterval ticks.
+	//  - Every Interval ticks (of its miner) a miner puts one item on the structure it faces, if that takes it as above; otherwise it skips that turn.
+	//  - A producer, such as a furnace, takes its input item only, up to InputMax. It starts a batch when it has one and room for the output (up to OutputMax),
+	//    and turns it into one output item Ticks ticks later.
+	// A storage, such as a chest, takes any item up to its Capacity of each kind and counts each; nothing leaves it yet.
 	//
 	// The ore is laid out from the seed when the world is made. Change the layout, the rules or the saved format and
-	// Version goes up, since replays and snapshots from before no longer mean the same.
+	// Version goes up, since replays and snapshots from before no longer mean the same. Change the content and its hash changes, so a save made with other
+	// content is refused.
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 5;
+		static constexpr uint32 Version = 6;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -165,19 +149,8 @@ namespace DFSim
 		static constexpr int32 DepositCount = 8;
 		static constexpr int32 DepositRadius = 2;
 
-		// Ticks between two moves of the items on belts, and between two outputs of a miner
-		static constexpr uint32 MoveInterval = 4;
-		static constexpr uint32 MineInterval = 16;
-
-		// A chest holds this many items and then takes no more
-		static constexpr uint32 MaxStored = 1000000;
-
-		// The furnace: ticks to smelt one ore, and how much ore and how many plates it holds
-		static constexpr uint8 SmeltTicks = 32;
-		static constexpr uint8 FurnaceInputMax = 4;
-		static constexpr uint8 FurnaceOutputMax = 4;
-
-		explicit FFactorySimulation(uint64 Seed)
+		// The content must be valid (FContent::Validate): the simulation relies on it and does not check it again
+		explicit FFactorySimulation(uint64 Seed, const FContent& InContent = FContent::MakeBase()) : Content(InContent), ContentHash(InContent.Hash())
 		{
 			Rng.Seed(Seed, 77);
 			Ore.Reserve(TileCount);
@@ -210,6 +183,8 @@ namespace DFSim
 		[[nodiscard]] static bool InBounds(int32 X, int32 Y) { return X >= 0 && X < Width && Y >= 0 && Y < Height; }
 
 		[[nodiscard]] static int32 IndexOf(int32 X, int32 Y) { return Y * Width + X; }
+
+		[[nodiscard]] const FContent& GetContent() const { return Content; }
 
 		// What is on a cell: the terrain and the structure that stands there, if any
 		[[nodiscard]] FTile GetTile(int32 X, int32 Y) const
@@ -284,7 +259,7 @@ namespace DFSim
 			int32 Count = 0;
 			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				Count += Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None) ? 1 : 0;
+				Count += Entities.Headers[Slot].Kind != 0 ? 1 : 0;
 			}
 			return Count;
 		}
@@ -298,7 +273,7 @@ namespace DFSim
 				return false;
 			}
 			const int32 Slot = CellEntity[IndexOf(X, Y)];
-			if (Slot < 0 || Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Belt) || Entities.BeltItems[Slot] != 0)
+			if (Slot < 0 || !HasConduit(Slot) || Entities.BeltItems[Slot] != 0)
 			{
 				return false;
 			}
@@ -331,15 +306,9 @@ namespace DFSim
 					++Refused;
 				}
 			}
-			if (Tick % MoveInterval == 0)
-			{
-				MoveItems();
-			}
-			if (Tick % MineInterval == 0)
-			{
-				Mine();
-			}
-			Smelt();
+			MoveItems();
+			Mine();
+			Produce();
 			++Tick;
 		}
 
@@ -376,6 +345,7 @@ namespace DFSim
 			Out.WriteU32(Mined);
 			Out.WriteU32(Delivered);
 			Out.WriteU32(Smelted);
+			Out.WriteU64(ContentHash);
 			Out.WriteU32(static_cast<uint32>(Entities.FreeHead));
 			Out.WriteU32(static_cast<uint32>(Entities.Num()));
 			for (int32 Cell = 0; Cell < TileCount; ++Cell)
@@ -388,7 +358,8 @@ namespace DFSim
 				Out.WriteU32(Header.Generation);
 				Out.WriteU32(static_cast<uint32>(Header.Cell));
 				Out.WriteU32(static_cast<uint32>(Header.NextFree));
-				Out.WriteU8(Header.Kind);
+				// The permanent id of the kind, not its runtime index, and 0 for a free slot
+				Out.WriteU16(Header.Kind == 0 ? 0 : Content.GetDef(Header.Kind).Id);
 				Out.WriteU8(Header.Direction);
 				Out.WriteU16(Header.Owner);
 				Out.WriteU8(Entities.BeltItems[Slot]);
@@ -411,10 +382,11 @@ namespace DFSim
 			const uint32 LoadedMined = In.ReadU32();
 			const uint32 LoadedDelivered = In.ReadU32();
 			const uint32 LoadedSmelted = In.ReadU32();
+			const uint64 LoadedContentHash = In.ReadU64();
 			const int32 LoadedFreeHead = static_cast<int32>(In.ReadU32());
 			const uint32 SlotCount = In.ReadU32();
 			// The increment of a generator is always odd, and there is at most one structure to a cell, so never more slots than cells
-			if (In.bFailed || (LoadedInc & 1) == 0 || SlotCount > static_cast<uint32>(TileCount))
+			if (In.bFailed || (LoadedInc & 1) == 0 || LoadedContentHash != ContentHash || SlotCount > static_cast<uint32>(TileCount))
 			{
 				return false;
 			}
@@ -443,7 +415,9 @@ namespace DFSim
 				Header.Generation = In.ReadU32();
 				Header.Cell = static_cast<int32>(In.ReadU32());
 				Header.NextFree = static_cast<int32>(In.ReadU32());
-				Header.Kind = In.ReadU8();
+				// A saved id is mapped to the runtime index of the content it is loaded into, and one that content does not have is refused
+				const uint16 SavedId = In.ReadU16();
+				Header.Kind = static_cast<uint16>(Content.FindById(SavedId));
 				Header.Direction = In.ReadU8();
 				Header.Owner = In.ReadU16();
 				Loaded.BeltItems[Slot] = In.ReadU8();
@@ -452,11 +426,11 @@ namespace DFSim
 				Loaded.Furnaces[Slot].Input = In.ReadU8();
 				Loaded.Furnaces[Slot].Progress = In.ReadU8();
 				Loaded.Furnaces[Slot].Output = In.ReadU8();
-				if (In.bFailed || !IsConsistent(Loaded, Slot, LoadedOre))
+				if (In.bFailed || (SavedId != 0 && Header.Kind == 0) || !IsConsistent(Loaded, Slot, LoadedOre))
 				{
 					return false;
 				}
-				if (Header.Kind == static_cast<uint8>(EBuilding::None))
+				if (Header.Kind == 0)
 				{
 					++FreeSlots;
 				}
@@ -480,7 +454,7 @@ namespace DFSim
 			int32 Listed = 0;
 			for (int32 Slot = LoadedFreeHead; Slot != -1; Slot = Loaded.Headers[Slot].NextFree)
 			{
-				if (Slot < 0 || Slot >= static_cast<int32>(SlotCount) || Loaded.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None) || Seen[Slot] != 0)
+				if (Slot < 0 || Slot >= static_cast<int32>(SlotCount) || Loaded.Headers[Slot].Kind != 0 || Seen[Slot] != 0)
 				{
 					return false;
 				}
@@ -505,7 +479,7 @@ namespace DFSim
 			CellEntity = LoadedCells;
 			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::None))
+				if (Entities.Headers[Slot].Kind != 0)
 				{
 					Relink(Slot);
 				}
@@ -543,7 +517,7 @@ namespace DFSim
 			}
 		};
 
-		// The hash of the counters together with the terrain, the free list and the sum of the slots' hashes
+		// The hash of the counters together with the content, the terrain, the free list and the sum of the slots' hashes
 		[[nodiscard]] uint64 Combine(uint64 SlotSum) const
 		{
 			FStateHasher Hasher;
@@ -556,6 +530,7 @@ namespace DFSim
 			Hasher.AddU32(Mined);
 			Hasher.AddU32(Delivered);
 			Hasher.AddU32(Smelted);
+			Hasher.AddU64(ContentHash);
 			Hasher.AddU64(TerrainHash);
 			Hasher.AddI32(Entities.FreeHead);
 			Hasher.AddU32(static_cast<uint32>(Entities.Num()));
@@ -574,20 +549,22 @@ namespace DFSim
 			return Hasher.Finish();
 		}
 
-		// The hash of one slot and which it is: every field, free slots too (their generation and the free list are state), packed into four words and mixed
-		// with three wide multiplies
+		// The hash of one slot and which it is: every field, free slots too (their generation and the free list are state), packed into five words and mixed
+		// with four wide multiplies
 		[[nodiscard]] uint64 HashSlot(int32 Slot) const
 		{
 			const FEntityHeader& Header = Entities.Headers[Slot];
-			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Slot)) | static_cast<uint64>(Header.Kind) << 32 | static_cast<uint64>(Header.Direction) << 40
-				| static_cast<uint64>(Entities.BeltItems[Slot]) << 48 | static_cast<uint64>(Entities.Furnaces[Slot].Input) << 56;
-			const uint64 Word1 = static_cast<uint64>(Header.Owner) | static_cast<uint64>(Entities.Furnaces[Slot].Progress) << 16 | static_cast<uint64>(Entities.Furnaces[Slot].Output) << 24
-				| static_cast<uint64>(static_cast<uint32>(Header.NextFree)) << 32;
+			const FFurnaceState& Furnace = Entities.Furnaces[Slot];
+			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Slot)) | static_cast<uint64>(Header.Kind) << 32 | static_cast<uint64>(Header.Owner) << 48;
+			const uint64 Word1 = static_cast<uint64>(Header.Generation) | static_cast<uint64>(static_cast<uint32>(Header.NextFree)) << 32;
 			const uint64 Word2 = static_cast<uint64>(Entities.Chests[Slot].Count) | static_cast<uint64>(Entities.Chests[Slot].Plates) << 32;
-			const uint64 Word3 = static_cast<uint64>(Header.Generation) | static_cast<uint64>(static_cast<uint32>(Header.Cell)) << 32;
+			const uint64 Word3 = static_cast<uint64>(static_cast<uint32>(Header.Cell)) | static_cast<uint64>(Header.Direction) << 32 | static_cast<uint64>(Entities.BeltItems[Slot]) << 40
+				| static_cast<uint64>(Furnace.Input) << 48 | static_cast<uint64>(Furnace.Progress) << 56;
+			const uint64 Word4 = Furnace.Output;
 			const uint64 First = FoldedMultiply(Word0 ^ 0xa0761d6478bd642fULL, Word1 ^ 0xe7037ed1a0b428dbULL);
 			const uint64 Second = FoldedMultiply(Word2 ^ 0x8ebc6af09c88c6e3ULL, Word3 ^ 0x589965cc75374cc3ULL);
-			return FoldedMultiply(First ^ 0x1d8e4e27c47d124fULL, Second ^ 0xeb44accab455d165ULL);
+			const uint64 Third = FoldedMultiply(First ^ 0x1d8e4e27c47d124fULL, Second ^ 0xeb44accab455d165ULL);
+			return FoldedMultiply(Third ^ 0x2d358dccaa6c78a5ULL, Word4 ^ 0x8bb84b93962eacc9ULL);
 		}
 
 		// Starts the read of what HashSlot will read of a slot
@@ -600,47 +577,52 @@ namespace DFSim
 		}
 
 		// What a saved slot may hold. A free slot holds nothing but its generation and its place on the free list. A taken one is on a cell of the map and not
-		// on the free list, and holds known values only: a miner only on ore, an item only on a belt, stock only in a chest, ore, progress and plates only in
-		// a furnace and no more than it can hold, so that one state has exactly one set of bytes.
-		[[nodiscard]] static bool IsConsistent(const FEntities& Loaded, int32 Slot, const TArray<uint8>& Terrain)
+		// on the free list, and holds known values only: an item only on a conduit, stock only in a storage and within its capacity, a batch only in a producer
+		// and within its limits, and a kind that needs ore only on ore, so that one state has exactly one set of bytes.
+		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, int32 Slot, const TArray<uint8>& Terrain) const
 		{
 			const FEntityHeader& Header = Loaded.Headers[Slot];
 			const uint8 Item = Loaded.BeltItems[Slot];
 			const FChestState& Chest = Loaded.Chests[Slot];
 			const FFurnaceState& Furnace = Loaded.Furnaces[Slot];
-			if (Header.Kind >= static_cast<uint8>(EBuilding::Count) || Header.Direction >= static_cast<uint8>(EDirection::Count) || Item >= static_cast<uint8>(EItem::Count))
+			if (Header.Direction >= static_cast<uint8>(EDirection::Count) || Item >= static_cast<uint8>(EItem::Count))
 			{
 				return false;
 			}
-			if (Item != 0 && Header.Kind != static_cast<uint8>(EBuilding::Belt))
+			if (Header.Kind == 0)
+			{
+				return Header.Direction == 0 && Header.Owner == 0 && Header.Cell == -1 && Item == 0 && Chest.Count == 0 && Chest.Plates == 0 && Furnace.Input == 0 && Furnace.Progress == 0
+					&& Furnace.Output == 0;
+			}
+			const FStructureDef& Def = Content.GetDef(Header.Kind);
+			if (Item != 0 && Def.Conduit < 0)
 			{
 				return false;
 			}
-			if ((Chest.Count != 0 || Chest.Plates != 0) && Header.Kind != static_cast<uint8>(EBuilding::Chest))
+			if (Def.Storage < 0 ? (Chest.Count != 0 || Chest.Plates != 0) : (Chest.Count > Content.GetStorage(Def).Capacity || Chest.Plates > Content.GetStorage(Def).Capacity))
 			{
 				return false;
 			}
-			if (Chest.Count > MaxStored || Chest.Plates > MaxStored)
+			if (Def.Producer < 0)
 			{
-				return false;
+				if (Furnace.Input != 0 || Furnace.Progress != 0 || Furnace.Output != 0)
+				{
+					return false;
+				}
 			}
-			if ((Furnace.Input != 0 || Furnace.Progress != 0 || Furnace.Output != 0) && Header.Kind != static_cast<uint8>(EBuilding::Furnace))
+			else
 			{
-				return false;
-			}
-			if (Furnace.Input > FurnaceInputMax || Furnace.Progress >= SmeltTicks || Furnace.Output > FurnaceOutputMax)
-			{
-				return false;
-			}
-			if (Header.Kind == static_cast<uint8>(EBuilding::None))
-			{
-				return Header.Direction == 0 && Header.Owner == 0 && Header.Cell == -1;
+				const FProducerParams& Producer = Content.GetProducer(Def);
+				if (Furnace.Input > Producer.InputMax || Furnace.Progress >= Producer.Ticks || Furnace.Output > Producer.OutputMax)
+				{
+					return false;
+				}
 			}
 			if (Header.NextFree != -1 || Header.Cell < 0 || Header.Cell >= TileCount)
 			{
 				return false;
 			}
-			return Header.Kind != static_cast<uint8>(EBuilding::Miner) || Terrain[Header.Cell] == 1;
+			return !Def.bRequiresOre || Terrain[Header.Cell] == 1;
 		}
 
 		EFactoryResult Place(const FCommand& Command)
@@ -650,7 +632,7 @@ namespace DFSim
 				return EFactoryResult::OutOfBounds;
 			}
 			// Compared as unsigned so a negative value cannot slip under the upper bound
-			if (static_cast<uint32>(Command.Args[2]) == 0 || static_cast<uint32>(Command.Args[2]) >= static_cast<uint32>(EBuilding::Count))
+			if (!Content.IsKind(static_cast<uint32>(Command.Args[2])))
 			{
 				return EFactoryResult::BadBuilding;
 			}
@@ -663,14 +645,14 @@ namespace DFSim
 			{
 				return EFactoryResult::Occupied;
 			}
-			if (Command.Args[2] == static_cast<int32>(EBuilding::Miner) && Ore[Cell] == 0)
+			if (Content.GetDef(static_cast<uint32>(Command.Args[2])).bRequiresOre && Ore[Cell] == 0)
 			{
 				return EFactoryResult::NeedsOre;
 			}
 			const int32 Slot = Allocate();
 			FEntityHeader& Header = Entities.Headers[Slot];
 			Header.Cell = Cell;
-			Header.Kind = static_cast<uint8>(Command.Args[2]);
+			Header.Kind = static_cast<uint16>(Command.Args[2]);
 			Header.Direction = static_cast<uint8>(Command.Args[3]);
 			Header.Owner = Command.Player;
 			CellEntity[Cell] = Slot;
@@ -696,7 +678,7 @@ namespace DFSim
 			}
 			// The slot goes to the head of the free list, with a new generation so that no old id reaches it
 			FEntityHeader& Header = Entities.Headers[Slot];
-			Header.Kind = static_cast<uint8>(EBuilding::None);
+			Header.Kind = 0;
 			Header.Direction = 0;
 			Header.Owner = 0;
 			Header.Cell = -1;
@@ -767,24 +749,36 @@ namespace DFSim
 			}
 		}
 
-		[[nodiscard]] bool IsBelt(int32 Slot) const { return Entities.Headers[Slot].Kind == static_cast<uint8>(EBuilding::Belt); }
+		// The row of a structure's kind: the slot must be taken
+		[[nodiscard]] const FStructureDef& DefOf(int32 Slot) const { return Content.GetDef(Entities.Headers[Slot].Kind); }
 
-		// Whether a chest or a furnace in Target takes this item now; belts are judged apart, as the moves are collected
+		[[nodiscard]] bool HasConduit(int32 Slot) const { return Entities.Headers[Slot].Kind != 0 && DefOf(Slot).Conduit >= 0; }
+
+		// Whether a storage or a producer in Target takes this item now; conduits are judged apart, as the moves are collected
 		[[nodiscard]] bool TakesNow(int32 Target, uint8 Item) const
 		{
-			const uint8 Kind = Entities.Headers[Target].Kind;
-			if (Kind == static_cast<uint8>(EBuilding::Chest))
+			if (Entities.Headers[Target].Kind == 0)
 			{
-				return (Item == static_cast<uint8>(EItem::Ore) ? Entities.Chests[Target].Count : Entities.Chests[Target].Plates) < MaxStored;
+				return false;
 			}
-			return Kind == static_cast<uint8>(EBuilding::Furnace) && Item == static_cast<uint8>(EItem::Ore) && Entities.Furnaces[Target].Input < FurnaceInputMax;
+			const FStructureDef& Def = DefOf(Target);
+			if (Def.Storage >= 0)
+			{
+				return (Item == static_cast<uint8>(EItem::Ore) ? Entities.Chests[Target].Count : Entities.Chests[Target].Plates) < Content.GetStorage(Def).Capacity;
+			}
+			if (Def.Producer >= 0)
+			{
+				const FProducerParams& Producer = Content.GetProducer(Def);
+				return Item == static_cast<uint8>(Producer.Input) && Entities.Furnaces[Target].Input < Producer.InputMax;
+			}
+			return false;
 		}
 
-		// Hands the item to the chest or furnace in Target, which must take it
+		// Hands the item to the storage or producer in Target, which must take it
 		void Give(int32 Target, uint8 Item)
 		{
 			EntityHash.MarkDirty(Target);
-			if (Entities.Headers[Target].Kind == static_cast<uint8>(EBuilding::Furnace))
+			if (DefOf(Target).Producer >= 0)
 			{
 				++Entities.Furnaces[Target].Input;
 				return;
@@ -802,8 +796,8 @@ namespace DFSim
 
 		void MoveItems()
 		{
-			// A belt is free when it holds nothing as the move begins, so the moves onto belts are collected first and
-			// made after, the sources being cleared with them. A chest or furnace has no such question and fills at once.
+			// A conduit is free when it holds nothing as the move begins, so the moves onto conduits are collected first and
+			// made after, the sources being cleared with them. A storage or producer has no such question and fills at once.
 			TArray<int32> Sources;
 			TArray<int32> Targets;
 			TArray<uint8> Items;
@@ -815,15 +809,26 @@ namespace DFSim
 			}
 			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				const uint8 Kind = Entities.Headers[Slot].Kind;
-				uint8 Item = 0;
-				if (Kind == static_cast<uint8>(EBuilding::Belt))
+				if (Entities.Headers[Slot].Kind == 0)
 				{
-					Item = Entities.BeltItems[Slot];
+					continue;
 				}
-				else if (Kind == static_cast<uint8>(EBuilding::Furnace) && Entities.Furnaces[Slot].Output > 0)
+				const FStructureDef& Def = DefOf(Slot);
+				uint8 Item = 0;
+				if (Def.Conduit >= 0)
 				{
-					Item = static_cast<uint8>(EItem::Plate);
+					if (Tick % Content.GetConduit(Def).Interval == 0)
+					{
+						Item = Entities.BeltItems[Slot];
+					}
+				}
+				else if (Def.Producer >= 0)
+				{
+					const FProducerParams& Producer = Content.GetProducer(Def);
+					if (Tick % Producer.OutputInterval == 0 && Entities.Furnaces[Slot].Output > 0)
+					{
+						Item = static_cast<uint8>(Producer.Output);
+					}
 				}
 				if (Item == 0)
 				{
@@ -834,7 +839,7 @@ namespace DFSim
 				{
 					continue;
 				}
-				if (IsBelt(Target) && Entities.BeltItems[Target] == 0 && Claimed[Target] == 0)
+				if (HasConduit(Target) && Entities.BeltItems[Target] == 0 && Claimed[Target] == 0)
 				{
 					Claimed[Target] = 1;
 					Sources.Add(Slot);
@@ -857,7 +862,7 @@ namespace DFSim
 					EntityHash.MarkDirty(Targets[Move]);
 				}
 				EntityHash.MarkDirty(Sources[Move]);
-				if (IsBelt(Sources[Move]))
+				if (HasConduit(Sources[Move]))
 				{
 					Entities.BeltItems[Sources[Move]] = 0;
 				}
@@ -870,54 +875,66 @@ namespace DFSim
 
 		void Mine()
 		{
-			const uint8 OreItem = static_cast<uint8>(EItem::Ore);
 			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Miner))
+				if (Entities.Headers[Slot].Kind == 0)
 				{
 					continue;
 				}
+				const FStructureDef& Def = DefOf(Slot);
+				if (Def.Miner < 0)
+				{
+					continue;
+				}
+				const FMinerParams& Miner = Content.GetMiner(Def);
 				const int32 Target = Entities.Targets[Slot];
-				if (Target < 0)
+				if (Target < 0 || Tick % Miner.Interval != 0)
 				{
 					continue;
 				}
-				if (IsBelt(Target) && Entities.BeltItems[Target] == 0)
+				const uint8 Item = static_cast<uint8>(Miner.Item);
+				if (HasConduit(Target) && Entities.BeltItems[Target] == 0)
 				{
-					Entities.BeltItems[Target] = OreItem;
+					Entities.BeltItems[Target] = Item;
 					EntityHash.MarkDirty(Target);
 					++Mined;
 				}
-				else if (TakesNow(Target, OreItem))
+				else if (TakesNow(Target, Item))
 				{
-					Give(Target, OreItem);
+					Give(Target, Item);
 					++Mined;
 				}
 			}
 		}
 
-		void Smelt()
+		void Produce()
 		{
 			for (int32 Slot = 0; Slot < Entities.Num(); ++Slot)
 			{
-				if (Entities.Headers[Slot].Kind != static_cast<uint8>(EBuilding::Furnace))
+				if (Entities.Headers[Slot].Kind == 0)
 				{
 					continue;
 				}
+				const FStructureDef& Def = DefOf(Slot);
+				if (Def.Producer < 0)
+				{
+					continue;
+				}
+				const FProducerParams& Producer = Content.GetProducer(Def);
 				FFurnaceState& Furnace = Entities.Furnaces[Slot];
 				if (Furnace.Progress > 0)
 				{
 					EntityHash.MarkDirty(Slot);
 					++Furnace.Progress;
-					if (Furnace.Progress >= SmeltTicks)
+					if (Furnace.Progress >= Producer.Ticks)
 					{
 						Furnace.Progress = 0;
 						++Furnace.Output;
 						++Smelted;
 					}
 				}
-				// A batch starts when there is ore and room for its plate
-				if (Furnace.Progress == 0 && Furnace.Input > 0 && Furnace.Output < FurnaceOutputMax)
+				// A batch starts when there is an input and room for its output
+				if (Furnace.Progress == 0 && Furnace.Input > 0 && Furnace.Output < Producer.OutputMax)
 				{
 					EntityHash.MarkDirty(Slot);
 					--Furnace.Input;
@@ -926,6 +943,9 @@ namespace DFSim
 			}
 		}
 
+		// What the kinds are and do; immutable, with its hash taken once. Part of the hash and of the saves through that hash.
+		FContent Content;
+		uint64 ContentHash = 0;
 		// The terrain: one value per cell, 1 where there is ore
 		TArray<uint8> Ore;
 		// Which slot stands on each cell, or -1: derived from the headers, so neither saved nor hashed

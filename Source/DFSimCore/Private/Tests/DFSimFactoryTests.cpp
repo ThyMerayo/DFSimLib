@@ -65,25 +65,39 @@ namespace DFSim::Tests
 		return Count;
 	}
 
-	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the head of the free list 4, the number of slots 4; then the terrain, one byte per
-	// cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, kind, direction, owner 2, item, ore 4, plates 4, furnace input,
-	// progress and output
-	constexpr int32 FreeHeadAt = 4 + 8 + 8 + 24;
+	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the hash of the content 8, the head of the free list 4, the number of slots 4; then the
+	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the id of the kind 2, direction, owner 2, item,
+	// ore 4, plates 4, furnace input, progress and output
+	constexpr int32 ContentHashAt = 4 + 8 + 8 + 24;
+	constexpr int32 FreeHeadAt = ContentHashAt + 8;
 	constexpr int32 SlotCountAt = FreeHeadAt + 4;
 	constexpr int32 TerrainAt = SlotCountAt + 4;
 	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
-	constexpr int32 SlotSize = 28;
+	constexpr int32 SlotSize = 29;
 	constexpr int32 CellAt = 4;
 	constexpr int32 NextFreeAt = 8;
 	constexpr int32 KindAt = 12;
-	constexpr int32 DirectionAt = 13;
-	constexpr int32 OwnerAt = 14;
-	constexpr int32 ItemAt = 16;
-	constexpr int32 CountAt = 17;
-	constexpr int32 PlatesAt = 21;
-	constexpr int32 InputAt = 25;
-	constexpr int32 ProgressAt = 26;
-	constexpr int32 OutputAt = 27;
+	constexpr int32 DirectionAt = 14;
+	constexpr int32 OwnerAt = 15;
+	constexpr int32 ItemAt = 17;
+	constexpr int32 CountAt = 18;
+	constexpr int32 PlatesAt = 22;
+	constexpr int32 InputAt = 26;
+	constexpr int32 ProgressAt = 27;
+	constexpr int32 OutputAt = 28;
+
+	// What the base content says of the furnace and the chest: what the tests of limits compare with
+	FProducerParams FurnaceParams()
+	{
+		const FContent Content = FContent::MakeBase();
+		return Content.GetProducer(Content.GetDef(static_cast<uint32>(EBuilding::Furnace)));
+	}
+
+	uint32 ChestCapacity()
+	{
+		const FContent Content = FContent::MakeBase();
+		return Content.GetStorage(Content.GetDef(static_cast<uint32>(EBuilding::Chest))).Capacity;
+	}
 
 	// Adds a slot to the bytes of a world, with the kind and cell given, no next free slot and nothing else, and returns where it starts. Each call counts
 	// one more slot, so use it on the save of a world that has fewer than 256.
@@ -432,27 +446,27 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + InputAt] = FFactorySimulation::FurnaceInputMax + 1;
+		Bad[At + InputAt] = FurnaceParams().InputMax + 1;
 		ExpectRefused(TEXT("A furnace with too much ore"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + ProgressAt] = FFactorySimulation::SmeltTicks;
+		Bad[At + ProgressAt] = FurnaceParams().Ticks;
 		ExpectRefused(TEXT("A batch that has finished but was not collected"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + OutputAt] = FFactorySimulation::FurnaceOutputMax + 1;
+		Bad[At + OutputAt] = FurnaceParams().OutputMax + 1;
 		ExpectRefused(TEXT("A furnace with too many plates"), Bad);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Fine, FurnaceKind, BareTile);
-		Fine[At + InputAt] = FFactorySimulation::FurnaceInputMax;
-		Fine[At + ProgressAt] = FFactorySimulation::SmeltTicks - 1;
-		Fine[At + OutputAt] = FFactorySimulation::FurnaceOutputMax;
+		Fine[At + InputAt] = FurnaceParams().InputMax;
+		Fine[At + ProgressAt] = FurnaceParams().Ticks - 1;
+		Fine[At + OutputAt] = FurnaceParams().OutputMax;
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A busy furnace"), Victim.Load(Reader));
@@ -663,7 +677,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		// The chest's count is in its slot; fill it to the limit
 		const int32 ChestAt = SlotsAt + Sim.FindAt(4, 3).Index * SlotSize + CountAt;
 		TArray<uint8> Bytes = Writer.Bytes;
-		const uint32 Max = FFactorySimulation::MaxStored;
+		const uint32 Max = ChestCapacity();
 		for (int32 Index = 0; Index < 4; ++Index)
 		{
 			Bytes[ChestAt + Index] = static_cast<uint8>(Max >> (8 * Index));
@@ -740,10 +754,10 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		}
 		StepTicks(Sim, 2000);
 		const FTile& Oven = Sim.GetTile(X + 3, Y);
-		TestEqual(TEXT("Plates waiting"), int32(Oven.Output), int32(FFactorySimulation::FurnaceOutputMax));
-		TestEqual(TEXT("Ore waiting"), int32(Oven.Input), int32(FFactorySimulation::FurnaceInputMax));
+		TestEqual(TEXT("Plates waiting"), int32(Oven.Output), int32(FurnaceParams().OutputMax));
+		TestEqual(TEXT("Ore waiting"), int32(Oven.Input), int32(FurnaceParams().InputMax));
 		TestEqual(TEXT("Idle"), int32(Oven.Progress), 0);
-		TestEqual(TEXT("Smelted as many as it could hold"), Sim.GetSmelted(), static_cast<uint32>(FFactorySimulation::FurnaceOutputMax));
+		TestEqual(TEXT("Smelted as many as it could hold"), Sim.GetSmelted(), static_cast<uint32>(FurnaceParams().OutputMax));
 		TestEqual(TEXT("The belts are full"), Sim.CountItemsOnBelts(), 2);
 		TestEqual(TEXT("Every ore is somewhere"), Sim.GetMined(), Sim.GetSmelted() + uint32(Oven.Input) + uint32(Sim.CountItemsOnBelts()));
 	}
