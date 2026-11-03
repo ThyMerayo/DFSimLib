@@ -232,8 +232,8 @@ namespace DFSim::Tests::ContentTests
 	FProducerParams FineProducer()
 	{
 		FProducerParams Params;
-		Params.Input = static_cast<uint16>(EItem::Ore);
-		Params.Output = static_cast<uint16>(EItem::Plate);
+		Params.Input = static_cast<ItemIndex>(EItem::Ore);
+		Params.Output = static_cast<ItemIndex>(EItem::Plate);
 		Params.Ticks = 2;
 		Params.InputMax = 1;
 		Params.OutputMax = 1;
@@ -384,7 +384,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		FContent Content = WithConduit(1);
 		AddBaseItems(Content);
 		FMinerParams Miner;
-		Miner.Item = static_cast<uint16>(EItem::Ore);
+		Miner.Item = static_cast<ItemIndex>(EItem::Ore);
 		(void)Content.AddMiner(Miner);
 		FStructureDef Def = OnlyConduit();
 		Def.Id = 2;
@@ -417,7 +417,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	}
 	{
 		FMinerParams Params;
-		Params.Item = static_cast<uint16>(EItem::Ore);
+		Params.Item = static_cast<ItemIndex>(EItem::Ore);
 		Params.Interval = 1;
 		TestEqual(TEXT("A fine miner"), WithMiner(Params).Validate(), EContentError::None);
 		Params.Interval = 0;
@@ -477,7 +477,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("An item on the first"), Slow.Inject(X, Y, static_cast<uint32>(EItem::Ore)));
 		StepTicks(Slow, 3);
 		TestEqual(TEXT("Not delivered yet"), Slow.GetDelivered(), 0u);
-		TestEqual(TEXT("It is on the second belt"), Slow.GetTile(X + 1, Y).Item, static_cast<uint16>(EItem::Ore));
+		TestEqual(TEXT("It is on the second belt"), Slow.GetTile(X + 1, Y).Item, static_cast<ItemIndex>(EItem::Ore));
 	}
 
 	// A chest of this content has one stack, which holds two ore, and what it cannot take stays where it is
@@ -494,7 +494,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 			StepTicks(Sim, 1);
 		}
 		TestEqual(TEXT("It took two"), Sim.GetStored(X + 1, Y, OreItem), 2u);
-		TestEqual(TEXT("The third waits on the belt"), Sim.GetTile(X, Y).Item, static_cast<uint16>(EItem::Ore));
+		TestEqual(TEXT("The third waits on the belt"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(EItem::Ore));
 		StepTicks(Sim, 5);
 		TestEqual(TEXT("And is not taken later"), Sim.GetStored(X + 1, Y, OreItem), 2u);
 		TestEqual(TEXT("Nor does a plate fit in the one stack"), Sim.GetStored(X + 1, Y, PlateItem), 0u);
@@ -576,7 +576,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 
 		TestTrue(TEXT("Ore on the belt"), Sim.Inject(X, Y, static_cast<uint32>(EItem::Ore)));
 		StepTicks(Sim, 6);
-		TestEqual(TEXT("Not taken by the crusher"), Sim.GetTile(X, Y).Item, static_cast<uint16>(EItem::Ore));
+		TestEqual(TEXT("Not taken by the crusher"), Sim.GetTile(X, Y).Item, static_cast<ItemIndex>(EItem::Ore));
 		TestEqual(TEXT("Which holds nothing"), int32(Sim.GetTile(X + 1, Y).Input), 0);
 	}
 

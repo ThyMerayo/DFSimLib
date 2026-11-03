@@ -22,6 +22,8 @@ What a kind of structure is comes from the content, `FContent` in `Factory/Facto
 
 What is not built yet: packs and mods, the editor asset and the bake, boxes, ports, sockets, recipes (a producer still turns one item into one other, and the miner and the belt are still their own components), a stack size that differs between items in the base content, tombstones and migrations, and exchanging the hash of the content when a session connects.
 
+The integers the state and the tables are made of are named for what they hold in `Factory/FactoryTypes.h`: `ItemId` and `KindId` (permanent ids), `ItemIndex` and `KindIndex` (runtime indices, from 1), `ItemCount` (in a stack), `ParamRow` (a row of a component's parameters), `EntitySlot`, `GridCell` and `PlayerIndex`. They are plain aliases, so the compiler does not tell them apart, but the code says what a number is and the width of one thing is changed in one place.
+
 ## Entities
 
 Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now:
