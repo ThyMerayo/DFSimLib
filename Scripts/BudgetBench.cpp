@@ -54,7 +54,7 @@ namespace
 		return X;
 	}
 
-	// One structure as the planned state holds it: where it is (10 cm units), its kind, rotation, owner, support, and a few state words for the behavior
+	// One structure as the planned state holds it: where it is (cells and levels), its kind, rotation, owner, support, and a few state words for the behavior
 	struct Entity
 	{
 		int32_t X, Y, Z;
