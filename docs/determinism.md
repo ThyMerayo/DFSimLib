@@ -1,15 +1,15 @@
 # Determinism, tests and replays
 
-How `DFSimCore` is kept deterministic, how that is checked, and the replay format everything else builds on. Back to the [README](../README.md).
+How `DFSimCore` and `DFSimFactory` are kept deterministic, how that is checked, and the replay format everything else builds on. Back to the [README](../README.md).
 
-## Rules for `DFSimCore`
+## Rules for `DFSimCore` and `DFSimFactory`
 
 - Integers and `FFixed` (Q16.16) only. No `float`, `double`, libm or `FMath`.
 - No `TMap`/`TSet`, `GetTypeHash`, wall-clock time or engine RNG.
 - Fixed-width types only (`int32`, `uint64`), never `long` or `size_t`.
 - Hash and serialize field by field, never struct memory.
 
-`python Scripts/CheckSimPurity.py` enforces most of this and exits 1 with the offences.
+`python Scripts/CheckSimPurity.py` enforces most of this on both modules and exits 1 with the offences. Any module that holds simulation rules for a game joins its list.
 
 ## Hashing a state
 
@@ -21,7 +21,7 @@ A simulation's `Hash()` is a counters hash (`FStateHasher`, FNV-1a over fields a
 
 ## Tests
 
-Automation tests live in `Source/DFSimCore/Private/Tests` under the `DFSim.Core` filter and use golden values from the reference implementations, so a platform that diverges fails.
+Automation tests live in each module's `Private/Tests`, `DFSimCore` under the `DFSim.Core` filter and `DFSimFactory` under `DFSim.Factory`, and use golden values from the reference implementations, so a platform that diverges fails.
 
 ## Replays and cross-platform checks
 

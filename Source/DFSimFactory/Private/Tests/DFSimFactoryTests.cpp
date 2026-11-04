@@ -174,7 +174,7 @@ namespace DFSim::Tests
 	}
 } // namespace DFSim::Tests
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryWorldTest, "DFSim.Core.Factory.World", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryWorldTest, "DFSim.Factory.World", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryWorldTest::RunTest(const FString& Parameters)
 {
@@ -196,7 +196,7 @@ bool FDFSimFactoryWorldTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryRulesTest, "DFSim.Core.Factory.Rules", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryRulesTest, "DFSim.Factory.Rules", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryRulesTest::RunTest(const FString& Parameters)
 {
@@ -269,7 +269,7 @@ bool FDFSimFactoryRulesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactorySaveTest, "DFSim.Core.Factory.Save", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactorySaveTest, "DFSim.Factory.Save", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 {
@@ -619,7 +619,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFlowTest, "DFSim.Core.Factory.Flow", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFlowTest, "DFSim.Factory.Flow", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 {
@@ -772,7 +772,7 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFurnaceTest, "DFSim.Core.Factory.Furnace", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryFurnaceTest, "DFSim.Factory.Furnace", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 {
@@ -863,7 +863,7 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryAssemblerTest, "DFSim.Core.Factory.Assembler", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryAssemblerTest, "DFSim.Factory.Assembler", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryAssemblerTest::RunTest(const FString& Parameters)
 {
@@ -959,7 +959,7 @@ bool FDFSimFactoryAssemblerTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryEntitiesTest, "DFSim.Core.Factory.Entities", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryEntitiesTest, "DFSim.Factory.Entities", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)
 {
@@ -1076,7 +1076,7 @@ bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryHashTest, "DFSim.Core.Factory.Hash", DFSIM_FACTORY_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryHashTest, "DFSim.Factory.Hash", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryHashTest::RunTest(const FString& Parameters)
 {

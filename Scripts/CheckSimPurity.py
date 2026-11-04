@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Fails when the deterministic simulation module uses something that can diverge between platforms.
 
-Scans Source/DFSimCore (tests excluded) and reports every banned token, ignoring comments and string
-literals. Run from the plugin root before committing; exit code 1 lists the offences.
+Scans Source/DFSimCore and Source/DFSimFactory (tests excluded) and reports every banned token, ignoring
+comments and string literals. Run from the plugin root before committing; exit code 1 lists the offences.
 """
 
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent / "Source" / "DFSimCore"
+SOURCE = Path(__file__).resolve().parent.parent / "Source"
+MODULES = ["DFSimCore", "DFSimFactory"]
 
 BANNED = [
     (r"\bfloat\b|\bdouble\b", "float types differ across platforms; use FFixed or integers"),
@@ -32,14 +33,16 @@ def strip(text: str) -> str:
 
 def main() -> int:
     offences = []
-    for path in sorted(ROOT.rglob("*")):
-        if path.suffix not in (".h", ".cpp", ".inl") or "Tests" in path.relative_to(ROOT).parts:
-            continue
-        lines = strip(path.read_text(encoding="latin-1")).splitlines()
-        for number, line in enumerate(lines, 1):
-            for pattern, reason in BANNED:
-                if re.search(pattern, line):
-                    offences.append(f"{path.relative_to(ROOT.parent.parent)}:{number}: {reason}: {line.strip()}")
+    for module in MODULES:
+        root = SOURCE / module
+        for path in sorted(root.rglob("*")):
+            if path.suffix not in (".h", ".cpp", ".inl") or "Tests" in path.relative_to(root).parts:
+                continue
+            lines = strip(path.read_text(encoding="latin-1")).splitlines()
+            for number, line in enumerate(lines, 1):
+                for pattern, reason in BANNED:
+                    if re.search(pattern, line):
+                        offences.append(f"{path.relative_to(SOURCE.parent)}:{number}: {reason}: {line.strip()}")
     for offence in offences:
         print(offence)
     return 1 if offences else 0

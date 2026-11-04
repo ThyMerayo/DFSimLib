@@ -181,7 +181,7 @@ The hash of the world is the counters, the hash of the content, the terrain, the
 
 - It is kept up to date as slots change: every write to a slot marks it, and `Hash()` hashes the marked slots only, growing the cache when a slot is appended (see [Hashing a state](determinism.md#hashing-a-state)).
 - The terrain is hashed once, when the world is made or loaded.
-- `HashFromScratch()` computes the same value over every slot. The test `DFSim.Core.Factory.Hash` checks the two after every tick of random games, of a line that smelts and delivers, of a loaded save and of an injected item. A new write to a slot that does not mark it fails that test.
+- `HashFromScratch()` computes the same value over every slot. The test `DFSim.Factory.Hash` checks the two after every tick of random games, of a line that smelts and delivers, of a loaded save and of an injected item. A new write to a slot that does not mark it fails that test.
 - The hash cache lives in a mutable member, so two calls to `Hash()` must not overlap on different threads.
 
 ### Save and load
@@ -205,7 +205,7 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 ## Tests
 
 - `DFSim.Runtime.Factory.Game`: three players build the line in turns through the loopback network, one duplicate is refused alike by all, the hashes agree and the owners are the players who asked.
-- `DFSim.Core.Factory.World`: the seeded terrain.
+- `DFSim.Factory.World`: the seeded terrain.
 - `Rules`: every result of building and removing.
 - `Flow`: a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest.
 - `Furnace`: ore to plate to chest tick by tick, plates refused, a furnace that fills up, a miner feeding one directly.
