@@ -204,7 +204,7 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 
 ## Tests
 
-- `DFSim.Runtime.Factory.Game`: three players build the line in turns through the loopback network, one duplicate is refused alike by all, the hashes agree and the owners are the players who asked.
+- `DFSim.FactoryRuntime.Game`: three players build the line in turns through the loopback network, one duplicate is refused alike by all, the hashes agree and the owners are the players who asked.
 - `DFSim.Factory.World`: the seeded terrain.
 - `Rules`: every result of building and removing.
 - `Flow`: a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest.
