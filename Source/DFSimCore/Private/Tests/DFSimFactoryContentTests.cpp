@@ -283,8 +283,8 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	// The base content is valid, and its kinds are those the enum names, at the indices the enum gives
 	const FContent Base = FContent::MakeBase();
 	TestEqual(TEXT("The base content is valid"), Base.Validate(), EContentError::None);
-	TestEqual(TEXT("Four kinds"), Base.Num(), static_cast<int32>(EBuilding::Count) - 1);
-	TestEqual(TEXT("Two items"), Base.NumItems(), static_cast<int32>(EItem::Count) - 1);
+	TestEqual(TEXT("Five kinds"), Base.Num(), static_cast<int32>(EBuilding::Count) - 1);
+	TestEqual(TEXT("Three items"), Base.NumItems(), static_cast<int32>(EItem::Count) - 1);
 	for (uint32 Item = 1; Item < static_cast<uint32>(EItem::Count); ++Item)
 	{
 		TestTrue(TEXT("Is an item"), Base.IsItem(Item));
@@ -333,6 +333,26 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("In sixteen ticks"), static_cast<int32>(Mine->Ticks), 16);
 			TestEqual(TEXT("The furnace's stacks are the lines"), static_cast<uint32>(Base.BoundItem(Furnace, 1)), static_cast<uint32>(EItem::Plate));
 			TestEqual(TEXT("A chest's take any item"), static_cast<uint32>(Base.BoundItem(Chest, 3)), 0u);
+		}
+		// An assembler takes two items into a stack each, in the order of the lines of its recipe, and makes a gear
+		const FMachineParams& Assembler = Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Assembler)));
+		const FRecipe* Gear = Base.GetRecipe(Assembler);
+		TestTrue(TEXT("An assembler is neither a relay nor a store"), !Assembler.IsRelay() && !Assembler.IsStore());
+		TestTrue(TEXT("And needs no ore under it"), !Base.GetDef(static_cast<uint32>(EBuilding::Assembler)).bRequiresOre);
+		TestEqual(TEXT("Two input stacks"), static_cast<int32>(Assembler.InputSlots), 2);
+		TestEqual(TEXT("And one output"), static_cast<int32>(Assembler.OutputSlots), 1);
+		TestTrue(TEXT("It works a recipe"), Gear != nullptr);
+		if (Gear != nullptr)
+		{
+			TestEqual(TEXT("Two inputs"), static_cast<int32>(Gear->NumInputs), 2);
+			TestEqual(TEXT("An ore"), static_cast<uint32>(Gear->Inputs[0].Item), static_cast<uint32>(EItem::Ore));
+			TestEqual(TEXT("Of amount one"), static_cast<int32>(Gear->Inputs[0].Amount), 1);
+			TestEqual(TEXT("And plates"), static_cast<uint32>(Gear->Inputs[1].Item), static_cast<uint32>(EItem::Plate));
+			TestEqual(TEXT("Of amount two"), static_cast<int32>(Gear->Inputs[1].Amount), 2);
+			TestEqual(TEXT("One output"), static_cast<int32>(Gear->NumOutputs), 1);
+			TestEqual(TEXT("A gear"), static_cast<uint32>(Gear->Outputs[0].Item), static_cast<uint32>(EItem::Gear));
+			TestEqual(TEXT("The second stack is the plates'"), static_cast<uint32>(Base.BoundItem(Assembler, 1)), static_cast<uint32>(EItem::Plate));
+			TestEqual(TEXT("The third is the gears'"), static_cast<uint32>(Base.BoundItem(Assembler, 2)), static_cast<uint32>(EItem::Gear));
 		}
 		TestEqual(TEXT("A belt's one stack holds one"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Belt.InputLimit)), 1);
 		TestEqual(TEXT("A chest's holds the stack size"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Chest.InputLimit)), 100);

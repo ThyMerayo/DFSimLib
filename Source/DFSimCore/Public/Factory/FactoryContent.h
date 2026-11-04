@@ -18,6 +18,7 @@ namespace DFSim
 		Miner,
 		Furnace,
 		Chest,
+		Assembler,
 		Count
 	};
 
@@ -28,6 +29,7 @@ namespace DFSim
 		None = 0,
 		Ore,
 		Plate,
+		Gear,
 		Count
 	};
 
@@ -133,8 +135,8 @@ namespace DFSim
 	class FContent
 	{
 	public:
-		// The items and kinds of the factory: ore and plates, and a belt, a miner (on ore only), a furnace that turns ore into plates and a chest, with the ids
-		// and indices of EItem and EBuilding
+		// The items and kinds of the factory: ore, plates and gears, and a belt, a miner (on ore only), a furnace that turns ore into plates, a chest and an
+		// assembler that makes gears out of ore and plates, with the ids and indices of EItem and EBuilding
 		[[nodiscard]] static FContent MakeBase()
 		{
 			FContent Content;
@@ -146,8 +148,13 @@ namespace DFSim
 			Plate.Id = static_cast<ItemId>(EItem::Plate);
 			Plate.StackSize = 100;
 			(void)Content.AddItem(Plate);
+			FItemDef Gear;
+			Gear.Id = static_cast<ItemId>(EItem::Gear);
+			Gear.StackSize = 100;
+			(void)Content.AddItem(Gear);
 
-			// A miner makes an ore in 16 ticks out of nothing; a furnace makes a plate out of an ore in 32
+			// A miner makes an ore in 16 ticks out of nothing; a furnace makes a plate out of an ore in 32; an assembler makes a gear out of an ore and two plates
+			// in 48
 			FRecipe MineOre;
 			MineOre.Ticks = 16;
 			MineOre.NumOutputs = 1;
@@ -163,6 +170,17 @@ namespace DFSim
 			SmeltPlate.Outputs[0].Item = static_cast<ItemIndex>(EItem::Plate);
 			SmeltPlate.Outputs[0].Amount = 1;
 			const int32 SmeltPlateRow = Content.AddRecipe(SmeltPlate);
+			FRecipe AssembleGear;
+			AssembleGear.Ticks = 48;
+			AssembleGear.NumInputs = 2;
+			AssembleGear.Inputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+			AssembleGear.Inputs[0].Amount = 1;
+			AssembleGear.Inputs[1].Item = static_cast<ItemIndex>(EItem::Plate);
+			AssembleGear.Inputs[1].Amount = 2;
+			AssembleGear.NumOutputs = 1;
+			AssembleGear.Outputs[0].Item = static_cast<ItemIndex>(EItem::Gear);
+			AssembleGear.Outputs[0].Amount = 1;
+			const int32 AssembleGearRow = Content.AddRecipe(AssembleGear);
 
 			// A belt holds one item of any kind and hands it on every 4 ticks
 			FMachineParams BeltMachine;
@@ -194,6 +212,17 @@ namespace DFSim
 			ChestMachine.InputSlots = 8;
 			const int32 ChestRow = Content.AddMachine(ChestMachine);
 
+			// An assembler works the third recipe, takes up to 4 ore and up to 4 plates, which is two batches, and holds up to 4 gears, which it hands on every 4
+			// ticks
+			FMachineParams AssemblerMachine;
+			AssemblerMachine.InputSlots = 2;
+			AssemblerMachine.InputLimit = 4;
+			AssemblerMachine.OutputSlots = 1;
+			AssemblerMachine.OutputLimit = 4;
+			AssemblerMachine.Recipe = static_cast<ParamRow>(AssembleGearRow);
+			AssemblerMachine.HandOnInterval = 4;
+			const int32 AssemblerRow = Content.AddMachine(AssemblerMachine);
+
 			FStructureDef Belt;
 			Belt.Id = static_cast<KindId>(EBuilding::Belt);
 			Belt.Machine = static_cast<ParamRow>(BeltRow);
@@ -211,6 +240,10 @@ namespace DFSim
 			Chest.Id = static_cast<KindId>(EBuilding::Chest);
 			Chest.Machine = static_cast<ParamRow>(ChestRow);
 			(void)Content.AddKind(Chest);
+			FStructureDef Assembler;
+			Assembler.Id = static_cast<KindId>(EBuilding::Assembler);
+			Assembler.Machine = static_cast<ParamRow>(AssemblerRow);
+			(void)Content.AddKind(Assembler);
 			return Content;
 		}
 
