@@ -29,6 +29,8 @@ namespace DFSim::Tests::ContentTests
 	constexpr int32 PairChest = 7;
 	constexpr int32 PairChestId = 8;
 	constexpr int32 Pipe = 8;
+	constexpr int32 Mill = 9;
+	constexpr int32 MillId = 12;
 
 	// A kind of structure that is the machine in a row of the table
 	FStructureDef KindOf(uint16 Id, int32 Row, bool bRequiresOre = false)
@@ -38,6 +40,58 @@ namespace DFSim::Tests::ContentTests
 		Def.Machine = static_cast<ParamRow>(Row);
 		Def.bRequiresOre = bRequiresOre;
 		return Def;
+	}
+
+	// A recipe that makes one item out of nothing
+	FRecipe SourceRecipe(uint32 Out, uint8 Ticks)
+	{
+		FRecipe Recipe;
+		Recipe.Ticks = Ticks;
+		Recipe.NumOutputs = 1;
+		Recipe.Outputs[0].Item = static_cast<ItemIndex>(Out);
+		Recipe.Outputs[0].Amount = 1;
+		return Recipe;
+	}
+
+	// A recipe that turns one item into one other
+	FRecipe ConvertRecipe(uint32 In, uint32 Out, uint8 Ticks)
+	{
+		FRecipe Recipe = SourceRecipe(Out, Ticks);
+		Recipe.NumInputs = 1;
+		Recipe.Inputs[0].Item = static_cast<ItemIndex>(In);
+		Recipe.Inputs[0].Amount = 1;
+		return Recipe;
+	}
+
+	// A recipe with two inputs and two outputs: two ore and a plate make two plates and an ore
+	FRecipe MillRecipe(uint8 Ticks)
+	{
+		FRecipe Recipe;
+		Recipe.Ticks = Ticks;
+		Recipe.NumInputs = 2;
+		Recipe.Inputs[0].Item = static_cast<ItemIndex>(OreItem);
+		Recipe.Inputs[0].Amount = 2;
+		Recipe.Inputs[1].Item = static_cast<ItemIndex>(PlateItem);
+		Recipe.Inputs[1].Amount = 1;
+		Recipe.NumOutputs = 2;
+		Recipe.Outputs[0].Item = static_cast<ItemIndex>(PlateItem);
+		Recipe.Outputs[0].Amount = 2;
+		Recipe.Outputs[1].Item = static_cast<ItemIndex>(OreItem);
+		Recipe.Outputs[1].Amount = 1;
+		return Recipe;
+	}
+
+	// A machine that works the recipe in a row, with a stack for each of its lines, and hands on every tick
+	FMachineParams WorkerOf(int32 Row, uint8 Inputs, uint8 Outputs, uint8 InputLimit, uint8 OutputLimit)
+	{
+		FMachineParams Machine;
+		Machine.InputSlots = Inputs;
+		Machine.InputLimit = InputLimit;
+		Machine.OutputSlots = Outputs;
+		Machine.OutputLimit = OutputLimit;
+		Machine.Recipe = static_cast<ParamRow>(Row);
+		Machine.HandOnInterval = 1;
+		return Machine;
 	}
 
 	// A machine that holds one item and hands it on, as a belt does
@@ -60,7 +114,8 @@ namespace DFSim::Tests::ContentTests
 
 	// Content that is not the base: ore that stacks to two and plates to three, a belt that moves every tick, a chest with one stack, a miner that works every
 	// second tick, a machine that turns plates into ore in three ticks, a chest with four stacks, a belt as slow as the base one, with an id that is not its
-	// index, a chest with two stacks, and a pipe that holds up to five of anything, which is more than a stack does
+	// index, a chest with two stacks, a pipe that holds up to five of anything, which is more than a stack does, and a mill that takes two ore and a plate and
+	// makes two plates and an ore in three ticks
 	FContent MakeCustom()
 	{
 		FContent Content;
@@ -75,27 +130,16 @@ namespace DFSim::Tests::ContentTests
 
 		const int32 Fast = Content.AddMachine(RelayMachine(1, 1));
 		const int32 Small = Content.AddMachine(StoreMachine(1));
-		FMachineParams DrillMachine;
-		DrillMachine.OutputItem = static_cast<ItemIndex>(OreItem);
-		DrillMachine.OutputSlots = 1;
-		DrillMachine.OutputLimit = 1;
-		DrillMachine.Ticks = 2;
-		DrillMachine.HandOnInterval = 1;
-		const int32 Drill = Content.AddMachine(DrillMachine);
-		FMachineParams CrusherMachine;
-		CrusherMachine.InputItem = static_cast<ItemIndex>(PlateItem);
-		CrusherMachine.InputSlots = 1;
-		CrusherMachine.InputLimit = 2;
-		CrusherMachine.OutputItem = static_cast<ItemIndex>(OreItem);
-		CrusherMachine.OutputSlots = 1;
-		CrusherMachine.OutputLimit = 1;
-		CrusherMachine.Ticks = 3;
-		CrusherMachine.HandOnInterval = 1;
-		const int32 Crush = Content.AddMachine(CrusherMachine);
+		const int32 DrillRecipe = Content.AddRecipe(SourceRecipe(OreItem, 2));
+		const int32 CrushRecipe = Content.AddRecipe(ConvertRecipe(PlateItem, OreItem, 3));
+		const int32 MillRow = Content.AddRecipe(MillRecipe(3));
+		const int32 Drill = Content.AddMachine(WorkerOf(DrillRecipe, 0, 1, 0, 1));
+		const int32 Crush = Content.AddMachine(WorkerOf(CrushRecipe, 1, 1, 2, 1));
 		const int32 Big = Content.AddMachine(StoreMachine(4));
 		const int32 Slow = Content.AddMachine(RelayMachine(4, 1));
 		const int32 Pair = Content.AddMachine(StoreMachine(2));
 		const int32 Wide = Content.AddMachine(RelayMachine(1, 5));
+		const int32 Grinder = Content.AddMachine(WorkerOf(MillRow, 2, 2, 0, 0));
 
 		(void)Content.AddKind(KindOf(1, Fast));
 		(void)Content.AddKind(KindOf(2, Small));
@@ -105,6 +149,7 @@ namespace DFSim::Tests::ContentTests
 		(void)Content.AddKind(KindOf(SlowBeltId, Slow));
 		(void)Content.AddKind(KindOf(PairChestId, Pair));
 		(void)Content.AddKind(KindOf(9, Wide));
+		(void)Content.AddKind(KindOf(MillId, Grinder));
 		return Content;
 	}
 
@@ -189,28 +234,37 @@ namespace DFSim::Tests::ContentTests
 		return Content;
 	}
 
-	// A machine that works: takes ore and makes plates in two ticks, as a furnace does
+	// The same with the recipe given as row 0, which the machine works if it names it
+	FContent WithRecipe(const FRecipe& Recipe, const FMachineParams& Machine)
+	{
+		FContent Content;
+		AddBaseItems(Content);
+		(void)Content.AddRecipe(Recipe);
+		(void)Content.AddMachine(Machine);
+		(void)Content.AddKind(KindOf(1, 0));
+		return Content;
+	}
+
+	// A machine that works: takes ore and makes plates in two ticks, as a furnace does (with the recipe of ConvertRecipe, for the items of the base content)
 	FMachineParams FineWorker()
 	{
-		FMachineParams Machine;
-		Machine.InputItem = static_cast<ItemIndex>(EItem::Ore);
-		Machine.InputSlots = 1;
-		Machine.OutputItem = static_cast<ItemIndex>(EItem::Plate);
-		Machine.OutputSlots = 1;
-		Machine.Ticks = 2;
-		Machine.HandOnInterval = 1;
-		return Machine;
+		return WorkerOf(0, 1, 1, 0, 0);
+	}
+
+	FRecipe FineRecipe()
+	{
+		return ConvertRecipe(static_cast<uint32>(EItem::Ore), static_cast<uint32>(EItem::Plate), 2);
 	}
 
 	// A machine that makes ore out of nothing, as a miner does
 	FMachineParams FineSource()
 	{
-		FMachineParams Machine;
-		Machine.OutputItem = static_cast<ItemIndex>(EItem::Ore);
-		Machine.OutputSlots = 1;
-		Machine.Ticks = 2;
-		Machine.HandOnInterval = 1;
-		return Machine;
+		return WorkerOf(0, 0, 1, 0, 0);
+	}
+
+	FRecipe SourceOreRecipe()
+	{
+		return SourceRecipe(static_cast<uint32>(EItem::Ore), 2);
 	}
 
 	// Where the first slot of a save starts, and where its kind and its first stack are
@@ -241,6 +295,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Nor one past the end"), !Base.IsItem(static_cast<uint32>(EItem::Count)));
 	TestEqual(TEXT("No item has id 0"), Base.FindItemById(0), 0u);
 	TestEqual(TEXT("The most stacks is the chest's"), Base.MaxStacks(), 8);
+	TestEqual(TEXT("A miner and a furnace work the two recipes"), Base.GetMachine(Base.GetDef(static_cast<uint32>(EBuilding::Furnace))).Recipe, 1);
 	for (uint32 Kind = 1; Kind < static_cast<uint32>(EBuilding::Count); ++Kind)
 	{
 		TestTrue(TEXT("Is a kind"), Base.IsKind(Kind));
@@ -264,8 +319,21 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("A chest is a store"), Chest.IsStore() && !Chest.IsRelay());
 		TestTrue(TEXT("A miner and a furnace are neither"), !Miner.IsRelay() && !Miner.IsStore() && !Furnace.IsRelay() && !Furnace.IsStore());
 		TestEqual(TEXT("A miner has no input"), static_cast<int32>(Miner.InputSlots), 0);
-		TestEqual(TEXT("A furnace takes ore"), static_cast<uint32>(Furnace.InputItem), static_cast<uint32>(EItem::Ore));
-		TestEqual(TEXT("And makes plates"), static_cast<uint32>(Furnace.OutputItem), static_cast<uint32>(EItem::Plate));
+		const FRecipe* Smelt = Base.GetRecipe(Furnace);
+		const FRecipe* Mine = Base.GetRecipe(Miner);
+		TestTrue(TEXT("A miner and a furnace have a recipe, a belt and a chest none"), Smelt != nullptr && Mine != nullptr && Base.GetRecipe(Belt) == nullptr && Base.GetRecipe(Chest) == nullptr);
+		if (Smelt != nullptr && Mine != nullptr)
+		{
+			TestEqual(TEXT("A furnace takes an ore"), static_cast<uint32>(Smelt->Inputs[0].Item), static_cast<uint32>(EItem::Ore));
+			TestEqual(TEXT("And only one"), static_cast<int32>(Smelt->NumInputs), 1);
+			TestEqual(TEXT("Of amount one"), static_cast<int32>(Smelt->Inputs[0].Amount), 1);
+			TestEqual(TEXT("And makes a plate"), static_cast<uint32>(Smelt->Outputs[0].Item), static_cast<uint32>(EItem::Plate));
+			TestEqual(TEXT("A miner takes nothing"), static_cast<int32>(Mine->NumInputs), 0);
+			TestEqual(TEXT("And makes one kind of item"), static_cast<int32>(Mine->NumOutputs), 1);
+			TestEqual(TEXT("In sixteen ticks"), static_cast<int32>(Mine->Ticks), 16);
+			TestEqual(TEXT("The furnace's stacks are the lines"), static_cast<uint32>(Base.BoundItem(Furnace, 1)), static_cast<uint32>(EItem::Plate));
+			TestEqual(TEXT("A chest's take any item"), static_cast<uint32>(Base.BoundItem(Chest, 3)), 0u);
+		}
 		TestEqual(TEXT("A belt's one stack holds one"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Belt.InputLimit)), 1);
 		TestEqual(TEXT("A chest's holds the stack size"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), Chest.InputLimit)), 100);
 		TestEqual(TEXT("No limit goes past the stack size"), static_cast<int32>(Base.StackLimit(static_cast<ItemIndex>(EItem::Ore), 250)), 100);
@@ -275,6 +343,14 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Same table, same hash"), Base.Hash(), FContent::MakeBase().Hash());
 	TestTrue(TEXT("Another interval, another hash"), WithMachine(RelayMachine(4, 1)).Hash() != WithMachine(RelayMachine(5, 1)).Hash());
 	TestTrue(TEXT("Another number of stacks, another hash"), WithMachine(StoreMachine(10)).Hash() != WithMachine(StoreMachine(11)).Hash());
+	{
+		FRecipe Other = FineRecipe();
+		Other.Ticks = 3;
+		TestTrue(TEXT("Another batch time, another hash"), WithRecipe(FineRecipe(), FineWorker()).Hash() != WithRecipe(Other, FineWorker()).Hash());
+		Other = FineRecipe();
+		Other.Inputs[0].Amount = 2;
+		TestTrue(TEXT("Another amount, another hash"), WithRecipe(FineRecipe(), FineWorker()).Hash() != WithRecipe(Other, FineWorker()).Hash());
+	}
 	TestTrue(TEXT("Another table, another hash"), Base.Hash() != MakeCustom().Hash());
 	{
 		FContent Other = MakeCustom();
@@ -361,60 +437,92 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A relay"), WithMachine(RelayMachine(1, 1)).Validate(), EContentError::None);
 	TestEqual(TEXT("A relay with no limit"), WithMachine(RelayMachine(4, 0)).Validate(), EContentError::None);
 	TestEqual(TEXT("A store"), WithMachine(StoreMachine(1)).Validate(), EContentError::None);
-	TestEqual(TEXT("A worker"), WithMachine(FineWorker()).Validate(), EContentError::None);
-	TestEqual(TEXT("A source"), WithMachine(FineSource()).Validate(), EContentError::None);
+	TestEqual(TEXT("A worker"), WithRecipe(FineRecipe(), FineWorker()).Validate(), EContentError::None);
+	TestEqual(TEXT("A source"), WithRecipe(SourceOreRecipe(), FineSource()).Validate(), EContentError::None);
 	TestEqual(TEXT("A machine that holds nothing"), WithMachine(FMachineParams()).Validate(), EContentError::BadParameter);
 	{
 		FMachineParams Machine = StoreMachine(1);
-		Machine.InputItem = 3; // there are two items
-		TestEqual(TEXT("An input item that does not exist"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = StoreMachine(1);
-		Machine.InputItem = static_cast<ItemIndex>(EItem::Ore);
-		TestEqual(TEXT("A store of one item"), WithMachine(Machine).Validate(), EContentError::None);
-		Machine = RelayMachine(1, 1);
-		Machine.OutputItem = static_cast<ItemIndex>(EItem::Ore); // an output item and no output
-		TestEqual(TEXT("An output item with no output stacks"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = StoreMachine(1);
 		Machine.InputSlots = 0;
 		Machine.InputLimit = 3; // a limit and no stacks
 		Machine.OutputSlots = 1;
 		TestEqual(TEXT("An input limit with no input stacks"), WithMachine(Machine).Validate(), EContentError::BadParameter);
 		Machine = StoreMachine(1);
-		Machine.OutputSlots = 1; // output stacks, but nothing is made to put in them
-		TestEqual(TEXT("Output stacks of a machine that does no work"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine.OutputLimit = 3; // a limit and no stacks
+		TestEqual(TEXT("An output limit with no output stacks"), WithMachine(Machine).Validate(), EContentError::BadParameter);
+		Machine = StoreMachine(1);
+		Machine.OutputSlots = 1; // output stacks, but no recipe to put anything in them
+		TestEqual(TEXT("Output stacks of a machine that works no recipe"), WithMachine(Machine).Validate(), EContentError::BadParameter);
 	}
+
+	// What a recipe must be to be accepted, and what a machine that works one
 	{
 		FMachineParams Machine = FineWorker();
-		Machine.Ticks = 1;
-		TestEqual(TEXT("A batch of one tick, which progress cannot count"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = FineWorker();
-		Machine.OutputSlots = 0;
-		Machine.OutputItem = 0;
-		TestEqual(TEXT("Work that makes nothing"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = FineWorker();
-		Machine.OutputItem = 0;
-		TestEqual(TEXT("Work that makes no item in particular"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = FineWorker();
-		Machine.InputItem = 0;
-		TestEqual(TEXT("Work that takes no item in particular"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = FineWorker();
-		Machine.OutputItem = 3;
-		TestEqual(TEXT("Work that makes an item that does not exist"), WithMachine(Machine).Validate(), EContentError::BadParameter);
-		Machine = FineWorker();
 		Machine.HandOnInterval = 0;
-		TestEqual(TEXT("A worker that never hands on is fine, it just fills up"), WithMachine(Machine).Validate(), EContentError::None);
+		TestEqual(TEXT("A worker that never hands on is fine, it just fills up"), WithRecipe(FineRecipe(), Machine).Validate(), EContentError::None);
+		Machine = FineWorker();
+		Machine.Recipe = 1; // there is one recipe, row 0
+		TestEqual(TEXT("A recipe row that is not there"), WithRecipe(FineRecipe(), Machine).Validate(), EContentError::BadReference);
+		Machine.Recipe = -2;
+		TestEqual(TEXT("A negative row that is not the none"), WithRecipe(FineRecipe(), Machine).Validate(), EContentError::BadReference);
+		Machine = FineWorker();
+		Machine.Recipe = -1; // the stacks are there, and no recipe to give them lines
+		TestEqual(TEXT("Output stacks and no recipe"), WithRecipe(FineRecipe(), Machine).Validate(), EContentError::BadParameter);
+
+		FRecipe Recipe = FineRecipe();
+		Recipe.Ticks = 1;
+		TestEqual(TEXT("A batch of one tick, which progress cannot count"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.NumOutputs = 0;
+		TestEqual(TEXT("A recipe that makes nothing"), WithRecipe(Recipe, WorkerOf(0, 1, 0, 0, 0)).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.Outputs[0].Item = 0;
+		TestEqual(TEXT("A recipe that makes no item in particular"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.Inputs[0].Item = 0;
+		TestEqual(TEXT("A recipe that takes no item in particular"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.Outputs[0].Item = 3;
+		TestEqual(TEXT("A recipe that makes an item that does not exist"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.Inputs[0].Item = 3;
+		TestEqual(TEXT("A recipe that takes an item that does not exist"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.Outputs[0].Amount = 0;
+		TestEqual(TEXT("A line of none"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.NumInputs = MaxRecipeItems + 1;
+		TestEqual(TEXT("More lines than there is room for"), WithRecipe(Recipe, WorkerOf(0, MaxRecipeItems + 1, 1, 0, 0)).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.NumInputs = 2;
+		Recipe.Inputs[1] = Recipe.Inputs[0];
+		TestEqual(TEXT("The same item twice among the inputs"), WithRecipe(Recipe, WorkerOf(0, 2, 1, 0, 0)).Validate(), EContentError::BadRecipe);
+		Recipe = FineRecipe();
+		Recipe.NumOutputs = 2;
+		Recipe.Outputs[1] = Recipe.Outputs[0];
+		TestEqual(TEXT("The same item twice among the outputs"), WithRecipe(Recipe, WorkerOf(0, 1, 2, 0, 0)).Validate(), EContentError::BadRecipe);
+
+		TestEqual(TEXT("A recipe of several lines"), WithRecipe(MillRecipe(3), WorkerOf(0, 2, 2, 0, 0)).Validate(), EContentError::None);
+		TestEqual(TEXT("With one stack too few for the inputs"), WithRecipe(MillRecipe(3), WorkerOf(0, 1, 2, 0, 0)).Validate(), EContentError::BadParameter);
+		TestEqual(TEXT("Or too many"), WithRecipe(MillRecipe(3), WorkerOf(0, 3, 2, 0, 0)).Validate(), EContentError::BadParameter);
+		TestEqual(TEXT("Or for the outputs"), WithRecipe(MillRecipe(3), WorkerOf(0, 2, 1, 0, 0)).Validate(), EContentError::BadParameter);
+		TestEqual(TEXT("A machine with no stacks for a recipe that takes"), WithRecipe(FineRecipe(), WorkerOf(0, 0, 1, 0, 0)).Validate(), EContentError::BadParameter);
+		TestEqual(TEXT("An input limit under the amount, so that the batch could never start"), WithRecipe(MillRecipe(3), WorkerOf(0, 2, 2, 1, 0)).Validate(), EContentError::BadParameter);
+		TestEqual(TEXT("An output limit under the amount, so that it could never finish"), WithRecipe(MillRecipe(3), WorkerOf(0, 2, 2, 0, 1)).Validate(), EContentError::BadParameter);
+		Recipe = FineRecipe();
+		Recipe.Inputs[0].Amount = 101; // more than a stack of the base items holds
+		TestEqual(TEXT("An amount more than a stack of the item holds"), WithRecipe(Recipe, FineWorker()).Validate(), EContentError::BadParameter);
 	}
 
 	// The runtime index is the position, and the id is what the table says
 	const FContent Custom = MakeCustom();
-	TestEqual(TEXT("Eight kinds"), Custom.Num(), Pipe);
+	TestEqual(TEXT("Nine kinds"), Custom.Num(), Mill);
 	TestEqual(TEXT("Two items, with ids that are not their indices"), Custom.NumItems(), 2);
 	TestEqual(TEXT("Ore has the index 1"), Custom.FindItemById(OreId), OreItem);
 	TestEqual(TEXT("Plates the index 2"), Custom.FindItemById(PlateId), PlateItem);
 	TestEqual(TEXT("Id 1 is no item"), Custom.FindItemById(1), 0u);
 	TestEqual(TEXT("Ore stacks to two"), static_cast<int32>(Custom.GetItem(OreItem).StackSize), 2);
 	TestEqual(TEXT("Plates to three"), static_cast<int32>(Custom.GetItem(PlateItem).StackSize), 3);
-	TestEqual(TEXT("The most stacks is the big chest's"), Custom.MaxStacks(), 4);
+	TestEqual(TEXT("The most stacks is four, the big chest's and the mill's"), Custom.MaxStacks(), 4);
 	TestEqual(TEXT("The slow belt has the index 6"), Custom.FindById(SlowBeltId), static_cast<uint32>(SlowBelt));
 	TestEqual(TEXT("And the id 7"), static_cast<int32>(Custom.GetDef(SlowBelt).Id), SlowBeltId);
 	TestEqual(TEXT("Id 6 is nothing"), Custom.FindById(6), 0u);
@@ -591,12 +699,104 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Which holds nothing"), Sim.GetTile(X + 1, Y).Input, 0u);
 	}
 
+	// A machine with a recipe of several lines takes each item into the stack of its line, waits for all of them, and makes all its outputs at once
+	{
+		FFactorySimulation Sim(1, MakeCustom());
+		int32 X = 0;
+		int32 Y = 0;
+		TestTrue(TEXT("A bare run"), FindBareRun(Sim, 3, X, Y));
+		TestEqual(TEXT("A mill"), Sim.Apply(PlaceKind(X + 1, Y, Mill)), EFactoryResult::Done);
+		TestEqual(TEXT("A belt"), Sim.Apply(PlaceKind(X, Y, FastBelt)), EFactoryResult::Done);
+		TestEqual(TEXT("A chest"), Sim.Apply(PlaceKind(X + 2, Y, BigChest)), EFactoryResult::Done);
+		for (int32 Round = 0; Round < 2; ++Round)
+		{
+			TestTrue(TEXT("An ore on the belt"), Sim.Inject(X, Y, OreItem));
+			StepTicks(Sim, 1);
+		}
+		TestEqual(TEXT("The two ore are in the mill"), Sim.GetTile(X + 1, Y).Input, 2u);
+		TestEqual(TEXT("But it waits for the plate"), static_cast<int32>(Sim.GetTile(X + 1, Y).Progress), 0);
+		TestTrue(TEXT("A plate on the belt"), Sim.Inject(X, Y, PlateItem));
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("A batch has started and taken its inputs"), static_cast<int32>(Sim.GetTile(X + 1, Y).Progress), 1);
+		TestEqual(TEXT("Nothing left of them"), Sim.GetTile(X + 1, Y).Input, 0u);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("Nothing made yet"), Sim.GetTile(X + 1, Y).Output, 0u);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("Three items made in all, two plates and an ore"), Sim.GetTile(X + 1, Y).Output, 3u);
+		TestEqual(TEXT("Counted as three"), Sim.GetSmelted(), 3u);
+		TestEqual(TEXT("Two plates"), Sim.GetStored(X + 1, Y, PlateItem), 2u);
+		TestEqual(TEXT("And an ore"), Sim.GetStored(X + 1, Y, OreItem), 1u);
+		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
+		StepTicks(Sim, 3);
+		TestEqual(TEXT("The chest has them one by one: plates"), Sim.GetStored(X + 2, Y, PlateItem), 2u);
+		TestEqual(TEXT("And the ore"), Sim.GetStored(X + 2, Y, OreItem), 1u);
+		TestEqual(TEXT("Nothing left in the mill"), Sim.GetTile(X + 1, Y).Stored, 0u);
+		TestEqual(TEXT("Incremental hash after handing on"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	// With no room for all its outputs a machine does not start a batch, and keeps what it was given
+	{
+		FFactorySimulation Sim(1, MakeCustom());
+		int32 X = 0;
+		int32 Y = 0;
+		TestTrue(TEXT("A bare run"), FindBareRun(Sim, 2, X, Y));
+		TestEqual(TEXT("A mill"), Sim.Apply(PlaceKind(X + 1, Y, Mill)), EFactoryResult::Done);
+		TestEqual(TEXT("A belt"), Sim.Apply(PlaceKind(X, Y, FastBelt)), EFactoryResult::Done);
+		for (int32 Batch = 0; Batch < 2; ++Batch)
+		{
+			TestTrue(TEXT("An ore"), Sim.Inject(X, Y, OreItem));
+			StepTicks(Sim, 1);
+			TestTrue(TEXT("Another"), Sim.Inject(X, Y, OreItem));
+			StepTicks(Sim, 1);
+			TestTrue(TEXT("A plate"), Sim.Inject(X, Y, PlateItem));
+			StepTicks(Sim, 6);
+		}
+		TestEqual(TEXT("Only the first was made: its plates fill the stack"), Sim.GetSmelted(), 3u);
+		TestEqual(TEXT("The second batch's inputs wait"), Sim.GetTile(X + 1, Y).Input, 3u);
+		TestEqual(TEXT("Idle"), static_cast<int32>(Sim.GetTile(X + 1, Y).Progress), 0);
+		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	// Each stack of a recipe's line holds that line's item only, in a save too
+	{
+		FFactorySimulation Sim(5, MakeCustom());
+		TestEqual(TEXT("A mill"), Sim.Apply(PlaceKind(0, 0, Mill)), EFactoryResult::Done);
+		const FSnapshot Snapshot = FSnapshot::Capture(Sim, FFactorySimulation::Version);
+		const int32 Stack0 = FirstSlotAt + FirstStackOffset;
+
+		TArray<uint8> Fine = Snapshot.State;
+		Fine[Stack0] = static_cast<uint8>(OreId); // the first input stack is the ore's
+		Fine[Stack0 + 2] = 1;
+		{
+			FFactorySimulation Victim(77, MakeCustom());
+			FByteReader Reader(Fine);
+			TestTrue(TEXT("An ore in the ore's stack"), Victim.Load(Reader));
+		}
+		TArray<uint8> Wrong = Snapshot.State;
+		Wrong[Stack0] = static_cast<uint8>(PlateId);
+		Wrong[Stack0 + 2] = 1;
+		{
+			FFactorySimulation Victim(77, MakeCustom());
+			const uint64 Before = Victim.Hash();
+			FByteReader Reader(Wrong);
+			TestFalse(TEXT("A plate in the ore's stack is refused"), Victim.Load(Reader));
+			TestEqual(TEXT("And leaves the simulation as it was"), Victim.Hash(), Before);
+		}
+		TArray<uint8> Over = Fine;
+		Over[Stack0 + 2] = 3; // an ore stacks to two
+		{
+			FFactorySimulation Victim(77, MakeCustom());
+			FByteReader Reader(Over);
+			TestFalse(TEXT("More than the stack size is refused"), Victim.Load(Reader));
+		}
+	}
+
 	// A placement of a kind the content does not have is refused
 	{
 		FFactorySimulation Sim(1, MakeCustom());
 		TestEqual(TEXT("Not index 0"), Sim.Apply(PlaceKind(0, 0, 0)), EFactoryResult::BadBuilding);
-		TestEqual(TEXT("Not one past the end"), Sim.Apply(PlaceKind(0, 0, Pipe + 1)), EFactoryResult::BadBuilding);
-		TestEqual(TEXT("Not the id of the last"), Sim.Apply(PlaceKind(0, 0, 9)), EFactoryResult::BadBuilding);
+		TestEqual(TEXT("Not one past the end"), Sim.Apply(PlaceKind(0, 0, Mill + 1)), EFactoryResult::BadBuilding);
+		TestEqual(TEXT("Not the id of the last"), Sim.Apply(PlaceKind(0, 0, MillId)), EFactoryResult::BadBuilding);
 		TestEqual(TEXT("Not a negative"), Sim.Apply(PlaceKind(0, 0, -1)), EFactoryResult::BadBuilding);
 	}
 

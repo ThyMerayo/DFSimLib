@@ -17,7 +17,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 
 `FFactorySimulation` (`Factory/FactorySimulation.h`) is built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, and the furnace that turns ore into plates. More machines and recipes come next.
 
-What a structure is and does comes from data, not code: a table of items and a table of kinds, each kind being a *machine* (stacks that take items in, work, items handed on). The simulation never asks which kind a structure is.
+What a structure is and does comes from data, not code: a table of items, a table of recipes and a table of kinds, each kind being a *machine* (stacks that take items in, a recipe it works, items handed on). The simulation never asks which kind a structure is.
 
 ## The world and its commands
 
@@ -47,9 +47,12 @@ A tick carries out the commands, then runs two systems, each going through the s
 - Where several machines face one free relay, the one in the lowest slot goes first. That is the one built first unless slots were reused (see [Entities](#entities)), not the one that stands furthest up or left.
 - Any other machine takes an item at once.
 
-**Taking items in.** A machine puts an item into the first of its input stacks that holds that item and has room, or else the first empty one, and only takes an item it is meant to take. The furnace takes ore only, up to 4; the belt takes any item, one at a time; the chest takes anything.
+**Taking items in.** A machine only takes an item it is meant to take.
 
-**Working.** A machine that works starts a batch when it has its input, if it needs one, and room for its output.
+- A machine with a recipe has a stack for each input of the recipe and puts the item into its own, if that has room. The furnace takes ore only, up to 4.
+- Any other machine puts an item into the first of its input stacks that holds that item and has room, or else the first empty one. The belt takes any item, one at a time; the chest takes anything.
+
+**Working.** A machine with a recipe starts a batch when every input stack holds the amount the recipe takes and every output stack has room for the amount it makes. The batch takes its inputs at once, and the outputs appear `Ticks` ticks later, all together.
 
 - The furnace makes one plate from one ore in 32 ticks and holds up to 4 plates. With nowhere to send them it fills up and stops, and the belts behind it back up.
 - The miner makes an ore out of nothing in 16 ticks and holds one.
@@ -62,6 +65,8 @@ Every number above is a parameter of the content, not of the code.
 - `GetMined`: what machines with no input made;
 - `GetDelivered`: what machines that only keep what they take took in;
 - `GetSmelted`: what machines that work on an input made.
+
+A batch counts every item it makes, so one that makes two plates and an ore adds three.
 
 Nothing is created or lost on the way except by taking a structure down. `Inject` puts an item on a belt without a command, for tests and tools only.
 
@@ -76,24 +81,40 @@ What a kind of structure is comes from the content, `FContent` in `Factory/Facto
 - **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
 - **Names for the base content.** `EItem` and `EBuilding` only name the base content's indices for the view, the bot and the tests. The simulation never refers to them.
 
-### Machines
+### Recipes
 
-One component describes what every structure does (`FMachineParams`): it takes items in, may work on them, and hands items on. It has stacks, the input ones first and then the output ones, each holding one kind of item at a time up to a limit (0 means the stack size of the item; any limit is capped by it).
+A recipe says what a batch of work turns into what (`FRecipe`, a row of the table of recipes):
 
 | Field | Meaning |
 |---|---|
-| `InputSlots`, `InputItem` | Input stacks that take items in, only `InputItem` when that is not 0 |
-| `OutputSlots`, `OutputItem` | Output stacks that hold what it makes, which is `OutputItem` |
-| `Ticks` | When not 0 it works: it takes one input item (none, with no input stacks) and makes one output item `Ticks` ticks later |
+| `Ticks` | How long a batch takes, at least 2 |
+| `Inputs`, `NumInputs` | Up to 4 lines of an item and an amount (`FRecipeItem`) that a batch takes out of the machine. None: it makes its outputs out of nothing |
+| `Outputs`, `NumOutputs` | One to 4 lines of an item and an amount that a batch puts into it |
+
+The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe is found by its row: nothing but a machine refers to it, and saves do not name it, so it has no id yet.
+
+The base content has two: mining (nothing into an ore, 16 ticks) and smelting (an ore into a plate, 32 ticks).
+
+### Machines
+
+One component describes what every structure does (`FMachineParams`): it takes items in, may work a recipe, and hands items on. It has stacks, the input ones first and then the output ones, each holding one kind of item at a time up to a limit (0 means the stack size of the item; any limit is capped by it).
+
+| Field | Meaning |
+|---|---|
+| `InputSlots`, `InputLimit` | Input stacks that take items in, and the limit of each |
+| `OutputSlots`, `OutputLimit` | Output stacks that hold what it makes, and the limit of each |
+| `Recipe` | The row of the recipe it works, or -1 for none |
 | `HandOnInterval` | Every this many ticks (0: never) it hands one item on, from its output stacks, or from its input stacks when it has no output ones |
+
+Without a recipe a machine has input stacks only, and any item goes into any of them. With one, its stacks are the lines of the recipe: input stack *i* holds only the *i*-th input and output stack *j* only the *j*-th output, so `InputSlots` and `OutputSlots` equal the number of lines, and each limit is at least the amount of every line on its side.
 
 The base content is four rows of that table:
 
 | Kind | As a machine |
 |---|---|
 | Belt | One input stack of one, any item, hands on |
-| Miner | No input stacks, one output stack, work |
-| Furnace | Input stack of ore, output stack of plates, work |
+| Miner | One output stack of one, works the mining recipe, hands on |
+| Furnace | An input stack of ore and an output stack of plates, works the smelting recipe |
 | Chest | Eight input stacks, nothing else |
 
 There is no other component and no rule about which kinds go together: new structures are new numbers. The placement rule (needs ore) is a flag of the kind, not of the machine.
@@ -103,10 +124,10 @@ There is no other component and no rule about which kinds go together: new struc
 `Validate` is what a loader of a table runs, and what the tests run on made-up tables. It checks that:
 
 - ids of items and kinds are not zero and ascend, and no stack size is zero;
-- every kind has a machine that exists, and every machine holds something;
-- the items a machine names exist, and limits and items only go with stacks that exist;
-- a machine that works makes a named item into output stacks, takes a named item when it has input stacks, and takes at least two ticks per batch;
-- a machine that does no work has no output stacks.
+- every kind has a machine that exists, and every machine holds something and only has limits for stacks that exist;
+- a recipe takes at least two ticks, makes something, has at most 4 lines on each side, and each line names an item that exists, once, with an amount of at least 1;
+- the recipe of a machine exists, and the machine has exactly as many input and output stacks as the recipe has lines, each able to hold the amount of its line, so that a batch can always start and finish;
+- a machine with no recipe has no output stacks.
 
 A table that passes cannot make the simulation read outside an array or wait for ever. The simulation trusts it and does not check again.
 
@@ -134,7 +155,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 - packs and mods, the editor asset and the bake;
 - boxes, ports and sockets;
-- recipes: a machine still turns one input item into one output item, one at a time, by its own numbers. Amounts, several inputs and outputs and a table of recipes to choose from come next;
+- a machine that can work one of several recipes, chosen by a player: that needs a command, a recipe in the state and permanent ids for recipes;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
