@@ -25,7 +25,7 @@ TOOL_DIR = ROOT / "Tools" / "ReplayTool"
 SOURCE = TOOL_DIR / "ReplayTool.cpp"
 GOLDEN = TOOL_DIR / "golden.txt"
 OUT_DIR = ROOT / "Intermediate" / "ReplayTool"
-INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public"]
+INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public", ROOT / "Source" / "DFSimFactory" / "Public"]
 
 # seed, ticks, checksum interval, players
 SCENARIOS = [("1", "20000", "1000", "4"), ("90210", "50000", "2500", "8"), ("18446744073709551615", "7777", "7", "1")]

@@ -273,7 +273,7 @@ namespace DFSim::Tests::ContentTests
 	constexpr int32 FirstStackOffset = 17;
 } // namespace DFSim::Tests::ContentTests
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentTest, "DFSim.Core.Factory.Content", DFSIM_CONTENT_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentTest, "DFSim.Factory.Content", DFSIM_CONTENT_TEST_FLAGS)
 
 bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 {
@@ -551,7 +551,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentRunTest, "DFSim.Core.Factory.ContentRun", DFSIM_CONTENT_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentRunTest, "DFSim.Factory.ContentRun", DFSIM_CONTENT_TEST_FLAGS)
 
 bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 {
