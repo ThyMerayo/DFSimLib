@@ -25,6 +25,13 @@ TOOL_DIR = ROOT / "Tools" / "ReplayTool"
 SOURCE = TOOL_DIR / "ReplayTool.cpp"
 GOLDEN = TOOL_DIR / "golden.txt"
 OUT_DIR = ROOT / "Intermediate" / "ReplayTool"
+# The simulation's own sources: everything the modules compile except their tests and their engine module files
+SOURCES = [SOURCE] + sorted(
+    path
+    for module in ("DFSimCore", "DFSimFactory")
+    for path in (ROOT / "Source" / module / "Private").rglob("*.cpp")
+    if "Tests" not in path.parts and not path.name.endswith("Module.cpp")
+)
 INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public", ROOT / "Source" / "DFSimFactory" / "Public"]
 
 # seed, ticks, checksum interval, players
@@ -84,10 +91,11 @@ def executable(out_dir):
 def build_msvc(vcvars, opt):
     def build(out_dir):
         includes = " ".join(f'/I"{path}"' for path in INCLUDES)
+        sources = " ".join(f'"{path}"' for path in SOURCES)
         script = out_dir / "build.bat"
         script.write_text(
             f'@echo off\r\ncall "{vcvars}" >nul 2>nul || exit /b 1\r\n'
-            f'cl /nologo /std:c++20 /permissive- /EHsc /W4 /WX /{opt} {includes} "{SOURCE}" /Fe:"{executable(out_dir)}" /Fo:"{out_dir}\\\\"\r\n'
+            f'cl /nologo /std:c++20 /permissive- /EHsc /W4 /WX /{opt} {includes} {sources} /Fe:"{executable(out_dir)}" /Fo:"{out_dir}\\\\"\r\n'
         )
         return run(["cmd", "/c", str(script)]), executable(out_dir)
 
@@ -97,7 +105,7 @@ def build_msvc(vcvars, opt):
 def build_driver(compiler, flags):
     def build(out_dir):
         includes = [f"-I{path}" for path in INCLUDES]
-        command = [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", *flags, *includes, str(SOURCE), "-o", str(executable(out_dir))]
+        command = [compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", *flags, *includes, *map(str, SOURCES), "-o", str(executable(out_dir))]
         return run(command), executable(out_dir)
 
     return build
@@ -106,7 +114,7 @@ def build_driver(compiler, flags):
 def build_clang_cl(opt):
     def build(out_dir):
         includes = [f"/I{path}" for path in INCLUDES]
-        command = ["clang-cl", "/nologo", "/std:c++20", "/EHsc", "/W4", "/WX", f"/{opt}", *includes, str(SOURCE), f"/Fe:{executable(out_dir)}", f"/Fo:{out_dir}\\"]
+        command = ["clang-cl", "/nologo", "/std:c++20", "/EHsc", "/W4", "/WX", f"/{opt}", *includes, *map(str, SOURCES), f"/Fe:{executable(out_dir)}", f"/Fo:{out_dir}\\"]
         return run(command), executable(out_dir)
 
     return build
