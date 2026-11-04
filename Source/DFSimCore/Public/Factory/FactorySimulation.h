@@ -32,7 +32,11 @@ namespace DFSim
 		Place = 1,
 
 		// X, Y: take down whatever stands on the tile
-		Remove = 2
+		Remove = 2,
+
+		// X, Y, recipe (the runtime index of a row of the content, see ERecipe for the base content): make the structure on the tile work that recipe, which
+		// must be one its machine can work. What it held and the batch it was on are lost; the recipe it works already is left as it is.
+		SetRecipe = 3
 	};
 
 	// What became of a command. Everything but Done leaves the world as it was, the same on every peer.
@@ -45,7 +49,8 @@ namespace DFSim
 		Occupied,
 		NeedsOre,
 		Empty,
-		UnknownCommand
+		UnknownCommand,
+		BadRecipe
 	};
 
 	// What is on one square of the world, put together from the terrain and the structure standing there; a copy, for looking at the world. The simulation does
@@ -72,6 +77,9 @@ namespace DFSim
 
 		// How far along the batch it is working on is (zero: none)
 		uint8 Progress = 0;
+
+		// The runtime index of the recipe it works (0: it works none, or nothing stands there)
+		RecipeIndex Recipe = 0;
 	};
 
 	// A reference to a placed structure: its slot, and the generation the slot had when the structure was placed. Taking the structure down moves the generation
@@ -118,8 +126,9 @@ namespace DFSim
 	// Items are rows of the table of items of the content, and the state holds their runtime index (0: no item); saves name them by their permanent id.
 	//
 	// What a kind of structure is and does comes from the content (FContent): a table of kinds, each of which is a machine (see FMachineParams): stacks that take
-	// items in, a recipe that turns them into others, and items handed on. A belt, a miner, a furnace and a chest are all machines with different numbers, and
-	// the simulation never asks which kind a structure is. A tick goes through two systems, each through the slots in order:
+	// items in, recipes it can work, and items handed on. A belt, a miner, a furnace and a chest are all machines with different numbers, and the simulation
+	// never asks which kind a structure is. Which of its recipes a structure works is part of its state, and is made to change by a command. A tick goes
+	// through two systems, each through the slots in order:
 	//  - Every HandOnInterval ticks a machine hands one item to the structure it faces, if that takes it. A machine that hands on what it takes in (a relay, such
 	//    as a belt) is judged on how it stood when the move began, so a full line does not shift as one: only the item at its head leaves and the gap travels back,
 	//    and when several machines face the same free relay the one with the lowest slot wins and the others wait. Any other machine takes at once.
@@ -134,7 +143,7 @@ namespace DFSim
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 9;
+		static constexpr uint32 Version = 10;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -205,6 +214,7 @@ namespace DFSim
 					}
 				}
 				Tile.Progress = Entities.Progress[Slot];
+				Tile.Recipe = Entities.Recipes[Slot];
 			}
 			return Tile;
 		}
@@ -320,6 +330,8 @@ namespace DFSim
 					return Place(Command);
 				case EFactoryCommand::Remove:
 					return Remove(Command);
+				case EFactoryCommand::SetRecipe:
+					return SetRecipe(Command);
 				default:
 					return EFactoryResult::UnknownCommand;
 			}
@@ -398,6 +410,8 @@ namespace DFSim
 					Out.WriteU16(Stack.Count);
 				}
 				Out.WriteU8(Entities.Progress[Slot]);
+				// The recipe by its permanent id, and 0 for none
+				Out.WriteU16(IdOfRecipe(Entities.Recipes[Slot]));
 			}
 		}
 
@@ -461,7 +475,9 @@ namespace DFSim
 					bItemsKnown = bItemsKnown && (StackId == 0 || Stack.Item != 0);
 				}
 				Loaded.Progress[Slot] = In.ReadU8();
-				if (In.bFailed || !bItemsKnown || (SavedId != 0 && Header.Kind == 0) || !IsConsistent(Loaded, Slot, LoadedOre))
+				const RecipeId SavedRecipe = In.ReadU16();
+				Loaded.Recipes[Slot] = static_cast<RecipeIndex>(Content.FindRecipeById(SavedRecipe));
+				if (In.bFailed || !bItemsKnown || (SavedId != 0 && Header.Kind == 0) || (SavedRecipe != 0 && Loaded.Recipes[Slot] == 0) || !IsConsistent(Loaded, Slot, LoadedOre))
 				{
 					return false;
 				}
@@ -526,13 +542,14 @@ namespace DFSim
 
 	private:
 		// All the slots: the header of each, and for each part of the state the array of what a machine keeps in it, all indexed by slot (a slot with no machine
-		// keeps it zero), except Stacks, which has Stride entries per slot: the input stacks of a machine and then its output stacks. Targets is derived: the
-		// slot each structure faces, or -1.
+		// keeps it zero), except Stacks, which has Stride entries per slot: the input stacks of a machine and then its output stacks. Recipes holds the runtime
+		// index of the recipe each works, 0 for none. Targets is derived: the slot each structure faces, or -1.
 		struct FEntities
 		{
 			TArray<FEntityHeader> Headers;
 			TArray<FStack> Stacks;
 			TArray<uint8> Progress;
+			TArray<RecipeIndex> Recipes;
 			TArray<EntitySlot> Targets;
 
 			// The head of the list of free slots, or -1
@@ -549,6 +566,7 @@ namespace DFSim
 					Stacks.Add(FStack());
 				}
 				Progress.Add(0);
+				Recipes.Add(0);
 				Targets.Add(-1);
 				return Headers.Num() - 1;
 			}
@@ -577,6 +595,9 @@ namespace DFSim
 
 		// The permanent id of an item, 0 for none
 		[[nodiscard]] ItemId IdOfItem(ItemIndex Item) const { return Item == 0 ? 0 : Content.GetItem(Item).Id; }
+
+		// The permanent id of a recipe, 0 for none
+		[[nodiscard]] RecipeId IdOfRecipe(RecipeIndex Recipe) const { return Recipe == 0 ? 0 : Content.GetRecipe(Recipe).Id; }
 
 		// The hash of the stacks of a slot, two to a word
 		[[nodiscard]] uint64 HashStacks(EntitySlot Slot) const
@@ -615,7 +636,7 @@ namespace DFSim
 			const uint64 Word0 = static_cast<uint64>(static_cast<uint32>(Slot)) | static_cast<uint64>(Header.Kind) << 32 | static_cast<uint64>(Header.Owner) << 48;
 			const uint64 Word1 = static_cast<uint64>(Header.Generation) | static_cast<uint64>(static_cast<uint32>(Header.NextFree)) << 32;
 			const uint64 Word2 = HashStacks(Slot);
-			const uint64 Word3 = static_cast<uint64>(static_cast<uint32>(Header.Cell)) | static_cast<uint64>(Header.Direction) << 32 | static_cast<uint64>(Entities.Progress[Slot]) << 40;
+			const uint64 Word3 = static_cast<uint64>(static_cast<uint32>(Header.Cell)) | static_cast<uint64>(Header.Direction) << 32 | static_cast<uint64>(Entities.Progress[Slot]) << 40 | static_cast<uint64>(Entities.Recipes[Slot]) << 48;
 			const uint64 First = FoldedMultiply(Word0 ^ 0xa0761d6478bd642fULL, Word1 ^ 0xe7037ed1a0b428dbULL);
 			const uint64 Second = FoldedMultiply(Word2 ^ 0x8ebc6af09c88c6e3ULL, Word3 ^ 0x589965cc75374cc3ULL);
 			return FoldedMultiply(First ^ 0x1d8e4e27c47d124fULL, Second ^ 0xeb44accab455d165ULL);
@@ -627,12 +648,13 @@ namespace DFSim
 			Prefetch(&Entities.Headers[Slot]);
 			Prefetch(&Entities.Stacks[Slot * Stride]);
 			Prefetch(&Entities.Progress[Slot]);
+			Prefetch(&Entities.Recipes[Slot]);
 		}
 
 		// What a saved slot may hold. A free slot holds nothing but its generation and its place on the free list. A taken one is on a cell of the map and not on
-		// the free list, and holds known values only: stacks that are empty or hold an item up to their limit, the stacks of a recipe's lines only of the item of
-		// their line, none beyond the machine's own, a batch only in a machine that works and within its length, and a kind that
-		// needs ore only on ore, so that one state has exactly one set of bytes.
+		// the free list, and holds known values only: a recipe its machine can work (none when it has none), stacks that are empty or hold an item up to their
+		// limit, the stacks of a recipe's lines only of the item of their line, none beyond those of the recipe, a batch only in a machine that works and within
+		// its length, and a kind that needs ore only on ore, so that one state has exactly one set of bytes.
 		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Terrain) const
 		{
 			const FEntityHeader& Header = Loaded.Headers[Slot];
@@ -643,10 +665,15 @@ namespace DFSim
 			const FStructureDef* Def = Header.Kind == 0 ? nullptr : &Content.GetDef(Header.Kind);
 			const FMachineParams* Machine = Def == nullptr ? nullptr : &Content.GetMachine(*Def);
 			const int32 Held = Machine == nullptr ? 0 : Machine->Stacks();
+			const RecipeIndex Chosen = Loaded.Recipes[Slot];
+			if ((Machine == nullptr || Machine->NumRecipes == 0) ? Chosen != 0 : !FContent::CanWork(*Machine, Chosen))
+			{
+				return false;
+			}
 			for (int32 Index = 0; Index < Stride; ++Index)
 			{
 				const FStack& Stack = Loaded.Stacks[Slot * Stride + Index];
-				if (Index >= Held || Stack.Item == 0)
+				if (Index >= Held || !Content.IsStackUsed(*Machine, Chosen, Index) || Stack.Item == 0)
 				{
 					if (Stack.Item != 0 || Stack.Count != 0)
 					{
@@ -655,7 +682,7 @@ namespace DFSim
 					continue;
 				}
 				const bool bInput = Index < Machine->InputSlots;
-				const ItemIndex Only = Content.BoundItem(*Machine, Index);
+				const ItemIndex Only = Content.BoundItem(*Machine, Chosen, Index);
 				const uint8 Limit = bInput ? Machine->InputLimit : Machine->OutputLimit;
 				if (Stack.Count == 0 || Stack.Count > Content.StackLimit(Stack.Item, Limit) || (Only != 0 && Stack.Item != Only))
 				{
@@ -666,7 +693,7 @@ namespace DFSim
 			{
 				return Header.Direction == 0 && Header.Owner == 0 && Header.Cell == -1 && Loaded.Progress[Slot] == 0;
 			}
-			const FRecipe* Recipe = Content.GetRecipe(*Machine);
+			const FRecipe* Recipe = Content.FindRecipe(Chosen);
 			if (Loaded.Progress[Slot] >= (Recipe == nullptr ? 1 : Recipe->Ticks))
 			{
 				return false;
@@ -708,6 +735,7 @@ namespace DFSim
 			Header.Kind = static_cast<KindIndex>(Command.Args[2]);
 			Header.Direction = static_cast<uint8>(Command.Args[3]);
 			Header.Owner = Command.Player;
+			Entities.Recipes[Slot] = FContent::FirstRecipeOf(MachineOf(Slot));
 			CellEntity[Cell] = Slot;
 			EntityHash.MarkDirty(Slot);
 			// The new structure faces what is there, and what faces its cell now faces it
@@ -743,11 +771,44 @@ namespace DFSim
 				Entities.Stacks[Slot * Stride + Index] = FStack();
 			}
 			Entities.Progress[Slot] = 0;
+			Entities.Recipes[Slot] = 0;
 			Entities.Targets[Slot] = -1;
 			CellEntity[Cell] = -1;
 			EntityHash.MarkDirty(Slot);
 			RelinkAround(Cell);
 			++Removed;
+			return EFactoryResult::Done;
+		}
+
+		EFactoryResult SetRecipe(const FCommand& Command)
+		{
+			if (!InBounds(Command.Args[0], Command.Args[1]))
+			{
+				return EFactoryResult::OutOfBounds;
+			}
+			const EntitySlot Slot = CellEntity[IndexOf(Command.Args[0], Command.Args[1])];
+			if (Slot < 0)
+			{
+				return EFactoryResult::Empty;
+			}
+			// Compared as unsigned inside, so a negative value cannot slip under the upper bound
+			if (!FContent::CanWork(MachineOf(Slot), static_cast<uint32>(Command.Args[2])))
+			{
+				return EFactoryResult::BadRecipe;
+			}
+			const RecipeIndex Chosen = static_cast<RecipeIndex>(Command.Args[2]);
+			if (Entities.Recipes[Slot] == Chosen)
+			{
+				return EFactoryResult::Done;
+			}
+			// What it held was made for the other recipe: the stacks are the lines of this one, so they start empty
+			Entities.Recipes[Slot] = Chosen;
+			Entities.Progress[Slot] = 0;
+			for (int32 Index = 0; Index < Stride; ++Index)
+			{
+				Entities.Stacks[Slot * Stride + Index] = FStack();
+			}
+			EntityHash.MarkDirty(Slot);
 			return EFactoryResult::Done;
 		}
 
@@ -838,14 +899,16 @@ namespace DFSim
 			{
 				return -1;
 			}
-			if (Machine.Recipe < 0)
+			if (Machine.NumRecipes == 0)
 			{
 				return FindStack(Slot, 0, Machine.InputSlots, Item, Machine.InputLimit);
 			}
-			// The stack of a recipe's line is for its item alone
-			for (int32 Index = 0; Index < Machine.InputSlots; ++Index)
+			// The stack of a recipe's line is for its item alone, and the stacks beyond its lines are not used
+			const RecipeIndex Chosen = Entities.Recipes[Slot];
+			const FRecipe& Recipe = Content.GetRecipe(Chosen);
+			for (int32 Index = 0; Index < Recipe.NumInputs; ++Index)
 			{
-				if (Content.BoundItem(Machine, Index) == Item)
+				if (Content.BoundItem(Machine, Chosen, Index) == Item)
 				{
 					return Entities.Stacks[Slot * Stride + Index].Count < Content.StackLimit(Item, Machine.InputLimit) ? Slot * Stride + Index : -1;
 				}
@@ -991,7 +1054,7 @@ namespace DFSim
 					continue;
 				}
 				const FMachineParams& Machine = MachineOf(Slot);
-				const FRecipe* Recipe = Content.GetRecipe(Machine);
+				const FRecipe* Recipe = Content.FindRecipe(Entities.Recipes[Slot]);
 				if (Recipe == nullptr)
 				{
 					continue;
