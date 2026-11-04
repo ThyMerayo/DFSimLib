@@ -800,9 +800,9 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Nothing waiting"), int32(Sim.GetTile(6, Row).Input), 0);
 		TestEqual(TEXT("The belt is empty"), int32(Sim.GetTile(5, Row).Item), 0);
 		StepTicks(Sim, 30);
-		TestEqual(TEXT("Not yet smelted"), Sim.GetSmelted(), 0u);
+		TestEqual(TEXT("Not yet produced"), Sim.GetProduced(), 0u);
 		StepTicks(Sim, 1);
-		TestEqual(TEXT("Smelted in tick 31"), Sim.GetSmelted(), 1u);
+		TestEqual(TEXT("Produced in tick 31"), Sim.GetProduced(), 1u);
 		TestEqual(TEXT("A plate waits"), int32(Sim.GetTile(6, Row).Output), 1);
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("It left in tick 32"), int32(Sim.GetTile(6, Row).Output), 0);
@@ -837,9 +837,9 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Plates waiting"), int32(Oven.Output), int32(FurnaceMachine().OutputLimit));
 		TestEqual(TEXT("Ore waiting"), int32(Oven.Input), int32(FurnaceMachine().InputLimit));
 		TestEqual(TEXT("Idle"), int32(Oven.Progress), 0);
-		TestEqual(TEXT("Smelted as many as it could hold"), Sim.GetSmelted(), static_cast<uint32>(FurnaceMachine().OutputLimit));
+		TestEqual(TEXT("Produced as many as it could hold"), Sim.GetProduced(), static_cast<uint32>(FurnaceMachine().OutputLimit));
 		TestEqual(TEXT("The belts are full"), Sim.CountItemsOnBelts(), 2);
-		TestEqual(TEXT("Every ore is somewhere"), Sim.GetMined(), Sim.GetSmelted() + uint32(Oven.Input) + uint32(Sim.CountItemsOnBelts()) + Sim.GetTile(X, Y).Output);
+		TestEqual(TEXT("Every ore is somewhere"), Sim.GetMined(), Sim.GetProduced() + uint32(Oven.Input) + uint32(Sim.CountItemsOnBelts()) + Sim.GetTile(X, Y).Output);
 	}
 
 	{

@@ -2800,7 +2800,7 @@ checksum 16 ac21e714c1295e03
 checksum 17 439e84a26c87287f
 checksum 18 4519ac955b3d8706
 checksum 19 bed7f179412f889c
-world buildings 474 placed 3620 removed 3146 refused 23181 mined 2204 delivered 1890 smelted 242 on-belts 5
+world buildings 474 placed 3620 removed 3146 refused 23181 mined 2204 delivered 1890 produced 242 on-belts 5
 restore ok
 factory seed=90210 ticks=30000 interval=500 players=8 at=12345
 commands 45188
@@ -2866,7 +2866,7 @@ checksum 56 a8ef67d4821f82f3
 checksum 57 e2467210ec17a811
 checksum 58 e122f1fde7b51fd3
 checksum 59 fed733819694c679
-world buildings 506 placed 5267 removed 4761 refused 35160 mined 4263 delivered 3946 smelted 251 on-belts 4
+world buildings 506 placed 5267 removed 4761 refused 35160 mined 4263 delivered 3946 produced 251 on-belts 4
 restore ok
 factory seed=18446744073709551615 ticks=7777 interval=7 players=1 at=5000
 commands 11735
@@ -3983,5 +3983,5 @@ checksum 1107 bdb803105fcc8440
 checksum 1108 515f0b1bfd9ae5af
 checksum 1109 ecbbc905f107c69b
 checksum 1110 6957916e85d40266
-world buildings 495 placed 1543 removed 1048 refused 9144 mined 383 delivered 260 smelted 74 on-belts 3
+world buildings 495 placed 1543 removed 1048 refused 9144 mined 383 delivered 260 produced 74 on-belts 3
 restore ok
