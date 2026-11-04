@@ -9,7 +9,7 @@
 namespace DFSim
 {
 	// What a peer broadcasts every checksum interval: the hash of its simulation after TickCount ticks
-	struct FChecksumMessage
+	struct DFSIMCORE_API FChecksumMessage
 	{
 		static constexpr int32 SerializedSize = 2 + 4 + 8;
 
@@ -17,27 +17,10 @@ namespace DFSim
 		uint32 TickCount = 0;
 		uint64 Hash = 0;
 
-		void Write(FByteWriter& Out) const
-		{
-			Out.WriteU16(Player);
-			Out.WriteU32(TickCount);
-			Out.WriteU64(Hash);
-		}
+		void Write(FByteWriter& Out) const;
 
 		// Returns false, leaving Out untouched, when the bytes are truncated or have trailing data
-		[[nodiscard]] static bool Read(FByteReader& In, FChecksumMessage& Out)
-		{
-			FChecksumMessage Result;
-			Result.Player = In.ReadU16();
-			Result.TickCount = In.ReadU32();
-			Result.Hash = In.ReadU64();
-			if (In.bFailed || In.Remaining() != 0)
-			{
-				return false;
-			}
-			Out = Result;
-			return true;
-		}
+		[[nodiscard]] static bool Read(FByteReader& In, FChecksumMessage& Out);
 
 		friend bool operator==(const FChecksumMessage&, const FChecksumMessage&) = default;
 	};
@@ -84,72 +67,15 @@ namespace DFSim
 	// The detector does not stop the simulation: it is up to the caller to halt, show the report and save the replay.
 	// After a desync it keeps the first one and judges nothing more, except that the report is refined with the
 	// hashes of the same checkpoint that arrive afterwards, so the suspects get firmer as the other peers report.
-	class FDesyncDetector
+	class DFSIMCORE_API FDesyncDetector
 	{
 	public:
 		// Window is how many checkpoints ahead of the next undecided one the detector accepts. StartTick is the tick
 		// the simulation is at when the detector starts: zero for a new game, the tick of the snapshot for a player who
 		// joins late, who has nothing to compare before it.
-		FDesyncDetector(uint16 InPlayerCount, uint32 InChecksumInterval, uint32 InWindow = 64, uint32 StartTick = 0)
-			: PlayerCount(InPlayerCount)
-			, Interval(InChecksumInterval > 0 ? InChecksumInterval : 1)
-			, Window(InWindow > 0 ? InWindow : 1)
-		{
-			Next = StartTick / Interval;
-			for (uint16 Player = 0; Player < PlayerCount; ++Player)
-			{
-				Active.Add(1);
-				ActiveFrom.Add(0);
-			}
-			Slots.Reserve(static_cast<int32>(Window));
-			for (uint32 Index = 0; Index < Window; ++Index)
-			{
-				FSlot Slot;
-				for (uint16 Player = 0; Player < PlayerCount; ++Player)
-				{
-					Slot.Present.Add(0);
-					Slot.Hashes.Add(0);
-				}
-				Slots.Add(Slot);
-			}
-		}
+		FDesyncDetector(uint16 InPlayerCount, uint32 InChecksumInterval, uint32 InWindow = 64, uint32 StartTick = 0);
 
-		[[nodiscard]] EChecksumResult Submit(uint16 Player, uint32 TickCount, uint64 Hash)
-		{
-			if (Player >= PlayerCount)
-			{
-				return EChecksumResult::UnknownPlayer;
-			}
-			if (TickCount == 0 || TickCount % Interval != 0)
-			{
-				return EChecksumResult::NotACheckpoint;
-			}
-			const uint32 Checkpoint = TickCount / Interval - 1;
-			if (Checkpoint < Next)
-			{
-				return EChecksumResult::Late;
-			}
-			if (Checkpoint - Next >= Window)
-			{
-				return EChecksumResult::TooFar;
-			}
-
-			FSlot& Slot = Slots[static_cast<int32>(Checkpoint % Window)];
-			if (Slot.Present[Player] != 0)
-			{
-				return Slot.Hashes[Player] == Hash ? EChecksumResult::Duplicate : EChecksumResult::Conflict;
-			}
-			Slot.Present[Player] = 1;
-			Slot.Hashes[Player] = Hash;
-			++Slot.Count;
-			Judge();
-			if (bDesync && Checkpoint == Next)
-			{
-				// A hash of the disagreeing checkpoint arrived late: refine the report with it
-				BuildReport(Slot);
-			}
-			return EChecksumResult::Accepted;
-		}
+		[[nodiscard]] EChecksumResult Submit(uint16 Player, uint32 TickCount, uint64 Hash);
 
 		// Whether a player counts: a checkpoint is decided when the hashes of all active players are in. A player
 		// nobody plays at the moment, one who left or has not joined yet, is not waited for; all are active at first.
@@ -157,15 +83,7 @@ namespace DFSim
 		//
 		// A player who takes a seat in a game in progress starts at the tick of the snapshot they were given, FromTick,
 		// and has no hash for the checkpoints before it: those, even if still undecided here, do not wait for them.
-		void SetActive(uint16 Player, bool bActive, uint32 FromTick = 0)
-		{
-			if (Player < PlayerCount && ((Active[Player] != 0) != bActive || (bActive && ActiveFrom[Player] != FromTick / Interval)))
-			{
-				Active[Player] = bActive ? 1 : 0;
-				ActiveFrom[Player] = bActive ? FromTick / Interval : 0;
-				Judge();
-			}
-		}
+		void SetActive(uint16 Player, bool bActive, uint32 FromTick = 0);
 
 		[[nodiscard]] bool HasDesync() const { return bDesync; }
 
@@ -184,124 +102,14 @@ namespace DFSim
 		};
 
 		// Decides the checkpoints that can be decided, in order
-		void Judge()
-		{
-			while (!bDesync)
-			{
-				FSlot& Slot = Slots[static_cast<int32>(Next % Window)];
-				if (HasMismatch(Slot))
-				{
-					BuildReport(Slot);
-					bDesync = true;
-					return;
-				}
-				if (!IsComplete(Slot))
-				{
-					return;
-				}
-				for (uint16 Player = 0; Player < PlayerCount; ++Player)
-				{
-					Slot.Present[Player] = 0;
-				}
-				Slot.Count = 0;
-				++Next;
-			}
-		}
+		void Judge();
 
 		// The hashes of every active player are in, and there is somebody to compare
-		[[nodiscard]] bool IsComplete(const FSlot& Slot) const
-		{
-			bool bAnyActive = false;
-			for (uint16 Player = 0; Player < PlayerCount; ++Player)
-			{
-				// Next is the checkpoint being decided
-				if (Active[Player] != 0 && ActiveFrom[Player] <= Next)
-				{
-					bAnyActive = true;
-					if (Slot.Present[Player] == 0)
-					{
-						return false;
-					}
-				}
-			}
-			return bAnyActive;
-		}
+		[[nodiscard]] bool IsComplete(const FSlot& Slot) const;
 
-		[[nodiscard]] bool HasMismatch(const FSlot& Slot) const
-		{
-			bool bAnySeen = false;
-			uint64 First = 0;
-			for (uint16 Player = 0; Player < PlayerCount; ++Player)
-			{
-				if (Slot.Present[Player] == 0)
-				{
-					continue;
-				}
-				if (bAnySeen && Slot.Hashes[Player] != First)
-				{
-					return true;
-				}
-				bAnySeen = true;
-				First = Slot.Hashes[Player];
-			}
-			return false;
-		}
+		[[nodiscard]] bool HasMismatch(const FSlot& Slot) const;
 
-		void BuildReport(const FSlot& Slot)
-		{
-			Report.Suspects.Reset();
-			Report.TickCount = (Next + 1) * Interval;
-			Report.LastVerifiedTick = Next * Interval;
-			Report.Present = Slot.Present;
-			Report.Hashes = Slot.Hashes;
-
-			// The hash most present players have; with a tie for the most there is no majority to trust
-			int32 BestCount = 0;
-			uint16 BestPlayer = 0;
-			bool bTie = false;
-			for (uint16 Player = 0; Player < PlayerCount; ++Player)
-			{
-				if (Slot.Present[Player] == 0)
-				{
-					continue;
-				}
-				int32 Same = 0;
-				bool bEarlier = false;
-				for (uint16 Other = 0; Other < PlayerCount; ++Other)
-				{
-					if (Slot.Present[Other] != 0 && Slot.Hashes[Other] == Slot.Hashes[Player])
-					{
-						++Same;
-						bEarlier |= Other < Player;
-					}
-				}
-				if (bEarlier)
-				{
-					continue;
-				}
-				if (Same > BestCount)
-				{
-					BestCount = Same;
-					BestPlayer = Player;
-					bTie = false;
-				}
-				else if (Same == BestCount)
-				{
-					bTie = true;
-				}
-			}
-			if (bTie)
-			{
-				return;
-			}
-			for (uint16 Player = 0; Player < PlayerCount; ++Player)
-			{
-				if (Slot.Present[Player] != 0 && Slot.Hashes[Player] != Slot.Hashes[BestPlayer])
-				{
-					Report.Suspects.Add(Player);
-				}
-			}
-		}
+		void BuildReport(const FSlot& Slot);
 
 		uint16 PlayerCount;
 		uint32 Interval;

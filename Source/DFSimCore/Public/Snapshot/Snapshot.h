@@ -14,7 +14,7 @@ namespace DFSim
 	// restoring checks that what was read is what was written, on whatever platform it is read.
 	//
 	// The byte format is explicit and versioned, like FReplay's, and reading rejects anything inconsistent.
-	struct FSnapshot
+	struct DFSIMCORE_API FSnapshot
 	{
 		// "DFSN" read as little-endian bytes
 		static constexpr uint32 Magic = 0x4e534644;
@@ -38,79 +38,17 @@ namespace DFSim
 		// What ISimulation::Save wrote
 		TArray<uint8> State;
 
-		[[nodiscard]] static FSnapshot Capture(const ISimulation& Sim, uint32 InSimVersion)
-		{
-			FSnapshot Result;
-			Result.SimVersion = InSimVersion;
-			Result.Tick = Sim.GetTick();
-			Result.Hash = Sim.Hash();
-			FByteWriter Writer;
-			Sim.Save(Writer);
-			Result.State = Writer.Bytes;
-			return Result;
-		}
+		[[nodiscard]] static FSnapshot Capture(const ISimulation& Sim, uint32 InSimVersion);
 
 		// Loads the state into Sim, which should be a fresh simulation of the same version, and checks that it is the
 		// state that was captured: the same tick and the same hash. Returns false when the version differs, the
 		// bytes do not load, or the result is not what was captured; Sim is then in an unknown state and must be
 		// discarded.
-		[[nodiscard]] bool Restore(ISimulation& Sim, uint32 ExpectedSimVersion) const
-		{
-			if (SimVersion != ExpectedSimVersion)
-			{
-				return false;
-			}
-			FByteReader Reader(State.GetData(), State.Num());
-			if (!Sim.Load(Reader) || Reader.bFailed || Reader.Remaining() != 0)
-			{
-				return false;
-			}
-			return Sim.GetTick() == Tick && Sim.Hash() == Hash;
-		}
+		[[nodiscard]] bool Restore(ISimulation& Sim, uint32 ExpectedSimVersion) const;
 
-		void Write(FByteWriter& Out) const
-		{
-			Out.WriteU32(Magic);
-			Out.WriteU32(FormatVersion);
-			Out.WriteU32(SimVersion);
-			Out.WriteU32(Tick);
-			Out.WriteU64(Hash);
-			Out.WriteU32(static_cast<uint32>(State.Num()));
-			for (int32 Index = 0; Index < State.Num(); ++Index)
-			{
-				Out.WriteU8(State[Index]);
-			}
-		}
+		void Write(FByteWriter& Out) const;
 
 		// Returns false, leaving Out untouched, when the bytes are truncated, have trailing data or contradict themselves
-		[[nodiscard]] static bool Read(FByteReader& In, FSnapshot& Out)
-		{
-			FSnapshot Result;
-			if (In.ReadU32() != Magic || In.ReadU32() != FormatVersion)
-			{
-				return false;
-			}
-			Result.SimVersion = In.ReadU32();
-			Result.Tick = In.ReadU32();
-			Result.Hash = In.ReadU64();
-
-			// The size is checked against the bytes left before anything is allocated
-			const uint32 Size = In.ReadU32();
-			if (In.bFailed || Size > MaxStateSize || Size != static_cast<uint32>(In.Remaining()))
-			{
-				return false;
-			}
-			Result.State.Reserve(static_cast<int32>(Size));
-			for (uint32 Index = 0; Index < Size; ++Index)
-			{
-				Result.State.Add(In.ReadU8());
-			}
-			if (In.bFailed)
-			{
-				return false;
-			}
-			Out = Result;
-			return true;
-		}
+		[[nodiscard]] static bool Read(FByteReader& In, FSnapshot& Out);
 	};
 } // namespace DFSim

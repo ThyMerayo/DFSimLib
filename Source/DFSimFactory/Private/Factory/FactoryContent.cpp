@@ -1,0 +1,330 @@
+// Copyright Diego Merayo Merayo. All Rights Reserved
+
+#include "Factory/FactoryContent.h"
+
+namespace DFSim
+{
+	FContent FContent::MakeBase()
+	{
+		FContent Content;
+		FItemDef Ore;
+		Ore.Id = static_cast<ItemId>(EItem::Ore);
+		Ore.StackSize = 100;
+		(void)Content.AddItem(Ore);
+		FItemDef Plate;
+		Plate.Id = static_cast<ItemId>(EItem::Plate);
+		Plate.StackSize = 100;
+		(void)Content.AddItem(Plate);
+		FItemDef Gear;
+		Gear.Id = static_cast<ItemId>(EItem::Gear);
+		Gear.StackSize = 100;
+		(void)Content.AddItem(Gear);
+
+		// A miner makes an ore in 16 ticks out of nothing; a furnace makes a plate out of an ore in 32; an assembler makes a gear out of an ore and two plates
+		// in 48
+		FRecipe MineOre;
+		MineOre.Ticks = 16;
+		MineOre.NumOutputs = 1;
+		MineOre.Outputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+		MineOre.Outputs[0].Amount = 1;
+		const int32 MineOreRow = Content.AddRecipe(MineOre);
+		FRecipe SmeltPlate;
+		SmeltPlate.Ticks = 32;
+		SmeltPlate.NumInputs = 1;
+		SmeltPlate.Inputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+		SmeltPlate.Inputs[0].Amount = 1;
+		SmeltPlate.NumOutputs = 1;
+		SmeltPlate.Outputs[0].Item = static_cast<ItemIndex>(EItem::Plate);
+		SmeltPlate.Outputs[0].Amount = 1;
+		const int32 SmeltPlateRow = Content.AddRecipe(SmeltPlate);
+		FRecipe AssembleGear;
+		AssembleGear.Ticks = 48;
+		AssembleGear.NumInputs = 2;
+		AssembleGear.Inputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+		AssembleGear.Inputs[0].Amount = 1;
+		AssembleGear.Inputs[1].Item = static_cast<ItemIndex>(EItem::Plate);
+		AssembleGear.Inputs[1].Amount = 2;
+		AssembleGear.NumOutputs = 1;
+		AssembleGear.Outputs[0].Item = static_cast<ItemIndex>(EItem::Gear);
+		AssembleGear.Outputs[0].Amount = 1;
+		const int32 AssembleGearRow = Content.AddRecipe(AssembleGear);
+
+		// A belt holds one item of any kind and hands it on every 4 ticks
+		FMachineParams BeltMachine;
+		BeltMachine.InputSlots = 1;
+		BeltMachine.InputLimit = 1;
+		BeltMachine.HandOnInterval = 4;
+		const int32 BeltRow = Content.AddMachine(BeltMachine);
+
+		// A miner works the first recipe, holds one ore and hands it on at once when it can
+		FMachineParams MinerMachine;
+		MinerMachine.OutputSlots = 1;
+		MinerMachine.OutputLimit = 1;
+		MinerMachine.Recipe = static_cast<ParamRow>(MineOreRow);
+		MinerMachine.HandOnInterval = 1;
+		const int32 MinerRow = Content.AddMachine(MinerMachine);
+
+		// A furnace works the second recipe, takes up to 4 ore and holds up to 4 plates, which it hands on every 4 ticks
+		FMachineParams FurnaceMachine;
+		FurnaceMachine.InputSlots = 1;
+		FurnaceMachine.InputLimit = 4;
+		FurnaceMachine.OutputSlots = 1;
+		FurnaceMachine.OutputLimit = 4;
+		FurnaceMachine.Recipe = static_cast<ParamRow>(SmeltPlateRow);
+		FurnaceMachine.HandOnInterval = 4;
+		const int32 FurnaceRow = Content.AddMachine(FurnaceMachine);
+
+		// A chest takes any item into 8 stacks and keeps it
+		FMachineParams ChestMachine;
+		ChestMachine.InputSlots = 8;
+		const int32 ChestRow = Content.AddMachine(ChestMachine);
+
+		// An assembler works the third recipe, takes up to 4 ore and up to 4 plates, which is two batches, and holds up to 4 gears, which it hands on every 4
+		// ticks
+		FMachineParams AssemblerMachine;
+		AssemblerMachine.InputSlots = 2;
+		AssemblerMachine.InputLimit = 4;
+		AssemblerMachine.OutputSlots = 1;
+		AssemblerMachine.OutputLimit = 4;
+		AssemblerMachine.Recipe = static_cast<ParamRow>(AssembleGearRow);
+		AssemblerMachine.HandOnInterval = 4;
+		const int32 AssemblerRow = Content.AddMachine(AssemblerMachine);
+
+		FStructureDef Belt;
+		Belt.Id = static_cast<KindId>(EBuilding::Belt);
+		Belt.Machine = static_cast<ParamRow>(BeltRow);
+		(void)Content.AddKind(Belt);
+		FStructureDef Miner;
+		Miner.Id = static_cast<KindId>(EBuilding::Miner);
+		Miner.bRequiresOre = true;
+		Miner.Machine = static_cast<ParamRow>(MinerRow);
+		(void)Content.AddKind(Miner);
+		FStructureDef Furnace;
+		Furnace.Id = static_cast<KindId>(EBuilding::Furnace);
+		Furnace.Machine = static_cast<ParamRow>(FurnaceRow);
+		(void)Content.AddKind(Furnace);
+		FStructureDef Chest;
+		Chest.Id = static_cast<KindId>(EBuilding::Chest);
+		Chest.Machine = static_cast<ParamRow>(ChestRow);
+		(void)Content.AddKind(Chest);
+		FStructureDef Assembler;
+		Assembler.Id = static_cast<KindId>(EBuilding::Assembler);
+		Assembler.Machine = static_cast<ParamRow>(AssemblerRow);
+		(void)Content.AddKind(Assembler);
+		return Content;
+	}
+
+	uint32 FContent::FindItemById(uint32 Id) const
+	{
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			if (Items[Index].Id == Id)
+			{
+				return static_cast<uint32>(Index) + 1;
+			}
+		}
+		return 0;
+	}
+
+	int32 FContent::MaxStacks() const
+	{
+		int32 Most = 0;
+		for (int32 Index = 0; Index < Machines.Num(); ++Index)
+		{
+			Most = Machines[Index].Stacks() > Most ? Machines[Index].Stacks() : Most;
+		}
+		return Most;
+	}
+
+	ItemIndex FContent::BoundItem(const FMachineParams& Machine, int32 Index) const
+	{
+		const FRecipe* Recipe = GetRecipe(Machine);
+		if (Recipe == nullptr)
+		{
+			return 0;
+		}
+		return Index < Machine.InputSlots ? Recipe->Inputs[Index].Item : Recipe->Outputs[Index - Machine.InputSlots].Item;
+	}
+
+	uint32 FContent::FindById(uint32 Id) const
+	{
+		for (int32 Index = 0; Index < Defs.Num(); ++Index)
+		{
+			if (Defs[Index].Id == Id)
+			{
+				return static_cast<uint32>(Index) + 1;
+			}
+		}
+		return 0;
+	}
+
+	EContentError FContent::Validate() const
+	{
+		if (Defs.Num() == 0 || Defs.Num() > 255)
+		{
+			return EContentError::NoKinds;
+		}
+		// Items are held in 16 bits, and a stack of none could never hold the item it was made for
+		if (Items.Num() > 65535)
+		{
+			return EContentError::BadItem;
+		}
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			if (Items[Index].Id == 0 || Items[Index].StackSize == 0)
+			{
+				return EContentError::BadItem;
+			}
+			if (Index > 0 && Items[Index].Id <= Items[Index - 1].Id)
+			{
+				return EContentError::BadItem;
+			}
+		}
+		for (int32 Index = 0; Index < Defs.Num(); ++Index)
+		{
+			const FStructureDef& Def = Defs[Index];
+			if (Def.Id == 0)
+			{
+				return EContentError::BadId;
+			}
+			if (Index > 0 && Def.Id <= Defs[Index - 1].Id)
+			{
+				return EContentError::IdsNotAscending;
+			}
+			if (Def.Machine < -1 || Def.Machine >= Machines.Num())
+			{
+				return EContentError::BadReference;
+			}
+			if (Def.Machine < 0)
+			{
+				return EContentError::NoMachine;
+			}
+		}
+		for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+		{
+			if (!IsRecipeFine(Recipes[Index]))
+			{
+				return EContentError::BadRecipe;
+			}
+		}
+		for (int32 Index = 0; Index < Machines.Num(); ++Index)
+		{
+			const FMachineParams& Machine = Machines[Index];
+			if (Machine.Stacks() == 0 || (Machine.InputSlots == 0 && Machine.InputLimit != 0) || (Machine.OutputSlots == 0 && Machine.OutputLimit != 0))
+			{
+				return EContentError::BadParameter;
+			}
+			if (Machine.Recipe < -1 || Machine.Recipe >= Recipes.Num())
+			{
+				return EContentError::BadReference;
+			}
+			if (Machine.Recipe < 0)
+			{
+				// Nothing is made, so there is no output to hold
+				if (Machine.OutputSlots != 0)
+				{
+					return EContentError::BadParameter;
+				}
+				continue;
+			}
+			const FRecipe& Recipe = Recipes[Machine.Recipe];
+			if (Machine.InputSlots != Recipe.NumInputs || Machine.OutputSlots != Recipe.NumOutputs)
+			{
+				return EContentError::BadParameter;
+			}
+			// A stack that cannot hold the amount of its line is a batch that can never start, or never finish
+			for (int32 Line = 0; Line < Recipe.NumInputs; ++Line)
+			{
+				if (Recipe.Inputs[Line].Amount > StackLimit(Recipe.Inputs[Line].Item, Machine.InputLimit))
+				{
+					return EContentError::BadParameter;
+				}
+			}
+			for (int32 Line = 0; Line < Recipe.NumOutputs; ++Line)
+			{
+				if (Recipe.Outputs[Line].Amount > StackLimit(Recipe.Outputs[Line].Item, Machine.OutputLimit))
+				{
+					return EContentError::BadParameter;
+				}
+			}
+		}
+		return EContentError::None;
+	}
+
+	uint64 FContent::Hash() const
+	{
+		FStateHasher Hasher;
+		Hasher.AddU32(static_cast<uint32>(Items.Num()));
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			Hasher.AddU16(Items[Index].Id);
+			Hasher.AddU16(Items[Index].StackSize);
+		}
+		Hasher.AddU32(static_cast<uint32>(Defs.Num()));
+		for (int32 Index = 0; Index < Defs.Num(); ++Index)
+		{
+			const FStructureDef& Def = Defs[Index];
+			Hasher.AddU16(Def.Id);
+			Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
+			Hasher.AddI32(Def.Machine);
+		}
+		Hasher.AddU32(static_cast<uint32>(Recipes.Num()));
+		for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+		{
+			const FRecipe& Recipe = Recipes[Index];
+			Hasher.AddU8(Recipe.Ticks);
+			Hasher.AddU8(Recipe.NumInputs);
+			Hasher.AddU8(Recipe.NumOutputs);
+			for (int32 Line = 0; Line < MaxRecipeItems; ++Line)
+			{
+				Hasher.AddU16(Recipe.Inputs[Line].Item);
+				Hasher.AddU8(Recipe.Inputs[Line].Amount);
+			}
+			for (int32 Line = 0; Line < MaxRecipeItems; ++Line)
+			{
+				Hasher.AddU16(Recipe.Outputs[Line].Item);
+				Hasher.AddU8(Recipe.Outputs[Line].Amount);
+			}
+		}
+		Hasher.AddU32(static_cast<uint32>(Machines.Num()));
+		for (int32 Index = 0; Index < Machines.Num(); ++Index)
+		{
+			const FMachineParams& Machine = Machines[Index];
+			Hasher.AddU8(Machine.InputSlots);
+			Hasher.AddU8(Machine.InputLimit);
+			Hasher.AddU8(Machine.OutputSlots);
+			Hasher.AddU8(Machine.OutputLimit);
+			Hasher.AddI32(Machine.Recipe);
+			Hasher.AddU8(Machine.HandOnInterval);
+		}
+		return Hasher.Finish();
+	}
+
+	bool FContent::IsRecipeFine(const FRecipe& Recipe) const
+	{
+		if (Recipe.Ticks < 2 || Recipe.NumInputs > MaxRecipeItems || Recipe.NumOutputs == 0 || Recipe.NumOutputs > MaxRecipeItems)
+		{
+			return false;
+		}
+		return AreLinesFine(Recipe.Inputs, Recipe.NumInputs) && AreLinesFine(Recipe.Outputs, Recipe.NumOutputs);
+	}
+
+	bool FContent::AreLinesFine(const FRecipeItem* Lines, int32 Count) const
+	{
+		for (int32 Line = 0; Line < Count; ++Line)
+		{
+			if (!IsItem(Lines[Line].Item) || Lines[Line].Amount == 0)
+			{
+				return false;
+			}
+			for (int32 Other = 0; Other < Line; ++Other)
+			{
+				if (Lines[Other].Item == Lines[Line].Item)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+} // namespace DFSim

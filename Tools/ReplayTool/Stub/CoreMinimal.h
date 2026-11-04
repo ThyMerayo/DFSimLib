@@ -16,6 +16,10 @@ typedef int16_t int16;
 typedef int32_t int32;
 typedef int64_t int64;
 
+// The export macros of the modules: nothing outside the engine
+#define DFSIMCORE_API
+#define DFSIMFACTORY_API
+
 #define MAX_int32 INT32_MAX
 #define MIN_int32 INT32_MIN
 

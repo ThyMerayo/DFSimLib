@@ -34,7 +34,7 @@ A replay (`Replay/Replay.h`) is the seed, the commands of every tick and a state
 
 ### Cross-compiler comparison
 
-`python Scripts/CompareReplayChecksums.py` builds `Tools/ReplayTool` outside Unreal with every compiler it finds (MSVC, clang-cl, clang++, g++, at several optimization levels). It records seeded games and plays lockstep games with each, and requires:
+`python Scripts/CompareReplayChecksums.py` builds `Tools/ReplayTool` together with the sources of `DFSimCore` and `DFSimFactory` (their `Private` folders, tests and engine module files left out) outside Unreal with every compiler it finds (MSVC, clang-cl, clang++, g++, at several optimization levels). It records seeded games and plays lockstep games with each, and requires:
 
 - byte-identical output from every build;
 - output equal to `Tools/ReplayTool/golden.txt`;
