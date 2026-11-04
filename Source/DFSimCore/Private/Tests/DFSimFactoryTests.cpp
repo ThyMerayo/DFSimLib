@@ -67,14 +67,14 @@ namespace DFSim::Tests
 
 	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the hash of the content 8, the head of the free list 4, the number of slots 4; then the
 	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the id of the kind 2, direction, owner 2, the id of
-	// the stacks (the id of the item 2 and how many 2, StackCount of them: the most stacks the base content's machines have), progress, the id of the recipe 2
+	// the stacks (the id of the item 2 and how many 2, StackCount of them: the most stacks the base content's machines have), progress
 	constexpr int32 ContentHashAt = 4 + 8 + 8 + 24;
 	constexpr int32 FreeHeadAt = ContentHashAt + 8;
 	constexpr int32 SlotCountAt = FreeHeadAt + 4;
 	constexpr int32 TerrainAt = SlotCountAt + 4;
 	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
 	constexpr int32 StackCount = 8;
-	constexpr int32 SlotSize = 4 + 4 + 4 + 2 + 1 + 2 + StackCount * 4 + 1 + 2;
+	constexpr int32 SlotSize = 4 + 4 + 4 + 2 + 1 + 2 + StackCount * 4 + 1;
 	constexpr int32 CellAt = 4;
 	constexpr int32 NextFreeAt = 8;
 	constexpr int32 KindAt = 12;
@@ -82,7 +82,6 @@ namespace DFSim::Tests
 	constexpr int32 OwnerAt = 15;
 	constexpr int32 StacksAt = 17;
 	constexpr int32 ProgressAt = StacksAt + StackCount * 4;
-	constexpr int32 RecipeAt = ProgressAt + 1;
 
 	// The first stack of a belt or a furnace takes items in; a furnace's second holds what it makes
 	constexpr int32 FirstStackAt = StacksAt;
@@ -99,7 +98,7 @@ namespace DFSim::Tests
 	uint8 FurnaceTicks()
 	{
 		const FContent Content = FContent::MakeBase();
-		return Content.GetRecipe(static_cast<RecipeIndex>(ERecipe::SmeltPlate)).Ticks;
+		return Content.GetRecipe(FurnaceMachine())->Ticks;
 	}
 
 	uint32 OreStackSize()
@@ -107,9 +106,8 @@ namespace DFSim::Tests
 		return FContent::MakeBase().GetItem(static_cast<uint32>(EItem::Ore)).StackSize;
 	}
 
-	// Adds a slot to the bytes of a world, with the kind and cell given, the first recipe of its machine (the base content's recipes have the ids of their
-	// indices), no next free slot and nothing else, and returns where it starts. Each call counts one more slot, so use it on the save of a world that has fewer
-	// than 256.
+	// Adds a slot to the bytes of a world, with the kind and cell given, no next free slot and nothing else, and returns where it starts. Each call counts
+	// one more slot, so use it on the save of a world that has fewer than 256.
 	int32 AppendSlot(TArray<uint8>& Bytes, uint8 Kind, int32 Cell)
 	{
 		const int32 At = Bytes.Num();
@@ -123,8 +121,6 @@ namespace DFSim::Tests
 			Bytes[At + NextFreeAt + Index] = 0xff;
 		}
 		Bytes[At + KindAt] = Kind;
-		const FContent Content = FContent::MakeBase();
-		Bytes[At + RecipeAt] = Kind != 0 && Content.IsKind(Kind) ? static_cast<uint8>(FContent::FirstRecipeOf(Content.GetMachine(Content.GetDef(Kind)))) : 0;
 		++Bytes[SlotCountAt];
 		return At;
 	}
@@ -549,30 +545,6 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A busy furnace"), Victim.Load(Reader));
-	}
-	{
-		TArray<uint8> Bad = EmptyWriter.Bytes;
-		const int32 At = AppendSlot(Bad, BeltKind, BareTile);
-		Bad[At + RecipeAt] = static_cast<uint8>(ERecipe::SmeltPlate); // a belt works no recipe
-		ExpectRefused(TEXT("A recipe on a belt"), Bad);
-	}
-	{
-		TArray<uint8> Bad = EmptyWriter.Bytes;
-		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + RecipeAt] = 0;
-		ExpectRefused(TEXT("A furnace with no recipe"), Bad);
-	}
-	{
-		TArray<uint8> Bad = EmptyWriter.Bytes;
-		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + RecipeAt] = static_cast<uint8>(ERecipe::MineOre); // which is the miner's
-		ExpectRefused(TEXT("A furnace that works the recipe of a miner"), Bad);
-	}
-	{
-		TArray<uint8> Bad = EmptyWriter.Bytes;
-		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + RecipeAt] = 99;
-		ExpectRefused(TEXT("A recipe that is not there"), Bad);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
