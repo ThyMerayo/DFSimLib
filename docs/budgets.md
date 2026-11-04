@@ -143,6 +143,7 @@ Each change to what is hashed or saved raised `FFactorySimulation::Version` and 
 | 6 | The definitions table: the content in the hash, the kind in 16 bits, a fifth word per slot |
 | 7 | The table of items: items in 16 bits, a chest of stacks, saves naming items by id. 32 more bytes a slot until the component arrays are packed |
 | 8 | One machine component for every structure: the stacks and a batch counter in place of the belt item and the furnace state, a miner that holds an ore and hands it on. About 57 bytes a slot |
+| 9 | The table of recipes: a machine works a recipe of several inputs and outputs with amounts, and the content hash covers it. The state and the slot are as they were |
 
 ## What this does not tell
 

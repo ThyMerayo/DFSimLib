@@ -39,29 +39,51 @@ namespace DFSim
 		ItemCount StackSize = 100;
 	};
 
+	// The most kinds of item a recipe takes, and the most it makes
+	constexpr int32 MaxRecipeItems = 4;
+
+	// An amount of one item, a line of a recipe
+	struct FRecipeItem
+	{
+		ItemIndex Item = 0;
+		uint8 Amount = 0;
+	};
+
+	// What a machine turns into what: a batch takes the Inputs out of the machine and, Ticks ticks later, puts the Outputs into it. A recipe with no inputs makes
+	// its outputs out of nothing, as a miner does. The items of a list are all different, and every amount is at least 1.
+	struct FRecipe
+	{
+		// Ticks a batch takes; at least 2, since progress counts from 1 and a batch of one tick has no tick in between
+		uint8 Ticks = 0;
+		uint8 NumInputs = 0;
+		uint8 NumOutputs = 0;
+		FRecipeItem Inputs[MaxRecipeItems];
+		FRecipeItem Outputs[MaxRecipeItems];
+	};
+
 	// What a structure does, all of it in one description: it takes items in, may work on them, and hands items on to the structure it faces. A belt, a miner, a
 	// furnace and a chest are all this, with different numbers; the simulation never asks which it is.
 	//
-	// A machine has stacks, the input ones first and then the output ones. Each stack holds one kind of item at a time, up to a limit:
-	//  - InputSlots stacks take items in from the structures that hand on to this one. When InputItem is not 0 they take only that item, otherwise any.
-	//  - OutputSlots stacks hold what the machine makes, which is always OutputItem.
-	//  - A limit of 0 means the stack size of the item; any limit is also capped by it.
-	// When Ticks is not 0 the machine works: it takes one InputItem out of an input stack (nothing, when it has no input stacks), and Ticks ticks later puts one
-	// OutputItem into an output stack, starting the next batch only when there is room for it. A machine with no input stacks makes its item out of nothing.
+	// A machine has stacks, the input ones first and then the output ones. Each stack holds one kind of item at a time, up to a limit that is the same for
+	// every stack of its side (InputLimit, OutputLimit; 0 means the stack size of the item, and any limit is also capped by it).
+	//  - A machine with no Recipe (-1) has input stacks only, which take items in from the structures that hand on to this one, any item into any stack: a
+	//    belt and a chest.
+	//  - A machine with a Recipe works it. The recipe's stacks are its own: input stack i holds only the i-th input of the recipe and output stack j only its
+	//    j-th output, so there are exactly as many of each as the recipe has lines (InputSlots and OutputSlots say so, and Validate checks it). A batch starts
+	//    when every input stack holds its amount and every output stack has room for its amount; it takes the inputs at once and Ticks ticks later puts the
+	//    outputs in.
 	// When HandOnInterval is not 0, every that many ticks it hands one item to the structure it faces, if that takes it: from the first output stack that has
 	// one, or, for a machine with no output stacks (a belt), from the first input stack that has one.
 	struct FMachineParams
 	{
-		ItemIndex InputItem = 0;
 		uint8 InputSlots = 0;
 		uint8 InputLimit = 0;
 
-		ItemIndex OutputItem = 0;
 		uint8 OutputSlots = 0;
 		uint8 OutputLimit = 0;
 
-		// Ticks a batch of work takes, or 0 when the machine does no work; at least 2 when it does
-		uint8 Ticks = 0;
+		// The row of the table of recipes the machine works, or -1 when it works none
+		ParamRow Recipe = -1;
 
 		// Ticks between two items handed on, or 0 when it hands none on
 		uint8 HandOnInterval = 0;
@@ -70,7 +92,7 @@ namespace DFSim
 		[[nodiscard]] bool IsRelay() const { return HandOnInterval != 0 && OutputSlots == 0; }
 
 		// A machine that only keeps what it takes in
-		[[nodiscard]] bool IsStore() const { return HandOnInterval == 0 && Ticks == 0; }
+		[[nodiscard]] bool IsStore() const { return HandOnInterval == 0 && Recipe < 0; }
 
 		[[nodiscard]] int32 Stacks() const { return static_cast<int32>(InputSlots) + static_cast<int32>(OutputSlots); }
 	};
@@ -98,10 +120,11 @@ namespace DFSim
 		BadItem,
 		BadReference,
 		NoMachine,
-		BadParameter
+		BadParameter,
+		BadRecipe
 	};
 
-	// The content of a game: the table of items, the table of kinds and the table of machines they use. It is immutable once made (nothing writes to it after
+	// The content of a game: the table of items, the table of kinds, the table of machines they use and the table of recipes the machines work. It is immutable once made (nothing writes to it after
 	// construction), is handed to the simulation and not kept in a global, so tests can use several, and no pointer into it is ever stored in state. Its hash
 	// goes into the hash of the simulation and into its saves, which refuse to load into different content.
 	//
@@ -124,6 +147,23 @@ namespace DFSim
 			Plate.StackSize = 100;
 			(void)Content.AddItem(Plate);
 
+			// A miner makes an ore in 16 ticks out of nothing; a furnace makes a plate out of an ore in 32
+			FRecipe MineOre;
+			MineOre.Ticks = 16;
+			MineOre.NumOutputs = 1;
+			MineOre.Outputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+			MineOre.Outputs[0].Amount = 1;
+			const int32 MineOreRow = Content.AddRecipe(MineOre);
+			FRecipe SmeltPlate;
+			SmeltPlate.Ticks = 32;
+			SmeltPlate.NumInputs = 1;
+			SmeltPlate.Inputs[0].Item = static_cast<ItemIndex>(EItem::Ore);
+			SmeltPlate.Inputs[0].Amount = 1;
+			SmeltPlate.NumOutputs = 1;
+			SmeltPlate.Outputs[0].Item = static_cast<ItemIndex>(EItem::Plate);
+			SmeltPlate.Outputs[0].Amount = 1;
+			const int32 SmeltPlateRow = Content.AddRecipe(SmeltPlate);
+
 			// A belt holds one item of any kind and hands it on every 4 ticks
 			FMachineParams BeltMachine;
 			BeltMachine.InputSlots = 1;
@@ -131,24 +171,21 @@ namespace DFSim
 			BeltMachine.HandOnInterval = 4;
 			const int32 BeltRow = Content.AddMachine(BeltMachine);
 
-			// A miner makes an ore in 16 ticks out of nothing and hands it on at once when it can
+			// A miner works the first recipe, holds one ore and hands it on at once when it can
 			FMachineParams MinerMachine;
-			MinerMachine.OutputItem = static_cast<ItemIndex>(EItem::Ore);
 			MinerMachine.OutputSlots = 1;
 			MinerMachine.OutputLimit = 1;
-			MinerMachine.Ticks = 16;
+			MinerMachine.Recipe = static_cast<ParamRow>(MineOreRow);
 			MinerMachine.HandOnInterval = 1;
 			const int32 MinerRow = Content.AddMachine(MinerMachine);
 
-			// A furnace takes up to 4 ore, makes a plate of one in 32 ticks and holds up to 4 plates, which it hands on every 4 ticks
+			// A furnace works the second recipe, takes up to 4 ore and holds up to 4 plates, which it hands on every 4 ticks
 			FMachineParams FurnaceMachine;
-			FurnaceMachine.InputItem = static_cast<ItemIndex>(EItem::Ore);
 			FurnaceMachine.InputSlots = 1;
 			FurnaceMachine.InputLimit = 4;
-			FurnaceMachine.OutputItem = static_cast<ItemIndex>(EItem::Plate);
 			FurnaceMachine.OutputSlots = 1;
 			FurnaceMachine.OutputLimit = 4;
-			FurnaceMachine.Ticks = 32;
+			FurnaceMachine.Recipe = static_cast<ParamRow>(SmeltPlateRow);
 			FurnaceMachine.HandOnInterval = 4;
 			const int32 FurnaceRow = Content.AddMachine(FurnaceMachine);
 
@@ -177,9 +214,10 @@ namespace DFSim
 			return Content;
 		}
 
-		// The tables, for building content other than the base: add items and machines first, then the kinds that use them, in ascending order of id. AddItem and
-		// AddKind return the runtime index, AddMachine the row.
+		// The tables, for building content other than the base: add items and recipes first, then the machines that work them, then the kinds that use the
+		// machines, in ascending order of id. AddItem and AddKind return the runtime index, AddRecipe and AddMachine the row.
 		int32 AddItem(const FItemDef& Def) { return Items.Add(Def) + 1; }
+		int32 AddRecipe(const FRecipe& Recipe) { return Recipes.Add(Recipe); }
 		int32 AddMachine(const FMachineParams& Params) { return Machines.Add(Params); }
 		int32 AddKind(const FStructureDef& Def) { return Defs.Add(Def) + 1; }
 
@@ -236,6 +274,20 @@ namespace DFSim
 		// The machine of a row, which has one in a valid table
 		[[nodiscard]] const FMachineParams& GetMachine(const FStructureDef& Def) const { return Machines[Def.Machine]; }
 
+		// The recipe a machine works, or nullptr when it works none
+		[[nodiscard]] const FRecipe* GetRecipe(const FMachineParams& Machine) const { return Machine.Recipe < 0 ? nullptr : &Recipes[Machine.Recipe]; }
+
+		// The item that stack Index of a machine (input stacks first) holds only: a line of its recipe, or 0 when it takes any item
+		[[nodiscard]] ItemIndex BoundItem(const FMachineParams& Machine, int32 Index) const
+		{
+			const FRecipe* Recipe = GetRecipe(Machine);
+			if (Recipe == nullptr)
+			{
+				return 0;
+			}
+			return Index < Machine.InputSlots ? Recipe->Inputs[Index].Item : Recipe->Outputs[Index - Machine.InputSlots].Item;
+		}
+
 		// The runtime index of the row with a permanent id, or 0 when there is none: how a save is mapped into the content it is loaded into
 		[[nodiscard]] uint32 FindById(uint32 Id) const
 		{
@@ -250,9 +302,9 @@ namespace DFSim
 		}
 
 		// Checks everything the simulation relies on: ids of items and kinds are not zero and ascend, stacks hold something, every kind has a machine that
-		// exists, and the machines are what the simulation can run: they hold something, items they name exist, one that works makes something, takes the item
-		// it consumes by name and takes at least two ticks, and counters of a byte are not zero where that would stall. A table that passes cannot make the
-		// simulation read outside an array or loop.
+		// exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are what the simulation can
+		// run: they hold something, the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no
+		// recipe has no output. A table that passes cannot make the simulation read outside an array or loop, or wait for a batch that can never start.
 		[[nodiscard]] EContentError Validate() const
 		{
 			if (Defs.Num() == 0 || Defs.Num() > 255)
@@ -295,30 +347,52 @@ namespace DFSim
 					return EContentError::NoMachine;
 				}
 			}
+			for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+			{
+				if (!IsRecipeFine(Recipes[Index]))
+				{
+					return EContentError::BadRecipe;
+				}
+			}
 			for (int32 Index = 0; Index < Machines.Num(); ++Index)
 			{
 				const FMachineParams& Machine = Machines[Index];
-				const bool bInput = Machine.InputSlots > 0;
-				const bool bOutput = Machine.OutputSlots > 0;
-				if (Machine.Stacks() == 0 || (!bInput && (Machine.InputItem != 0 || Machine.InputLimit != 0)) || (!bOutput && (Machine.OutputItem != 0 || Machine.OutputLimit != 0)))
+				if (Machine.Stacks() == 0 || (Machine.InputSlots == 0 && Machine.InputLimit != 0) || (Machine.OutputSlots == 0 && Machine.OutputLimit != 0))
 				{
 					return EContentError::BadParameter;
 				}
-				if ((Machine.InputItem != 0 && !IsItem(Machine.InputItem)) || (Machine.OutputItem != 0 && !IsItem(Machine.OutputItem)))
+				if (Machine.Recipe < -1 || Machine.Recipe >= Recipes.Num())
 				{
-					return EContentError::BadParameter;
+					return EContentError::BadReference;
 				}
-				if (Machine.Ticks == 0)
+				if (Machine.Recipe < 0)
 				{
 					// Nothing is made, so there is no output to hold
-					if (bOutput)
+					if (Machine.OutputSlots != 0)
+					{
+						return EContentError::BadParameter;
+					}
+					continue;
+				}
+				const FRecipe& Recipe = Recipes[Machine.Recipe];
+				if (Machine.InputSlots != Recipe.NumInputs || Machine.OutputSlots != Recipe.NumOutputs)
+				{
+					return EContentError::BadParameter;
+				}
+				// A stack that cannot hold the amount of its line is a batch that can never start, or never finish
+				for (int32 Line = 0; Line < Recipe.NumInputs; ++Line)
+				{
+					if (Recipe.Inputs[Line].Amount > StackLimit(Recipe.Inputs[Line].Item, Machine.InputLimit))
 					{
 						return EContentError::BadParameter;
 					}
 				}
-				else if (Machine.Ticks < 2 || !bOutput || Machine.OutputItem == 0 || (bInput && Machine.InputItem == 0))
+				for (int32 Line = 0; Line < Recipe.NumOutputs; ++Line)
 				{
-					return EContentError::BadParameter;
+					if (Recipe.Outputs[Line].Amount > StackLimit(Recipe.Outputs[Line].Item, Machine.OutputLimit))
+					{
+						return EContentError::BadParameter;
+					}
 				}
 			}
 			return EContentError::None;
@@ -342,25 +416,72 @@ namespace DFSim
 				Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
 				Hasher.AddI32(Def.Machine);
 			}
+			Hasher.AddU32(static_cast<uint32>(Recipes.Num()));
+			for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+			{
+				const FRecipe& Recipe = Recipes[Index];
+				Hasher.AddU8(Recipe.Ticks);
+				Hasher.AddU8(Recipe.NumInputs);
+				Hasher.AddU8(Recipe.NumOutputs);
+				for (int32 Line = 0; Line < MaxRecipeItems; ++Line)
+				{
+					Hasher.AddU16(Recipe.Inputs[Line].Item);
+					Hasher.AddU8(Recipe.Inputs[Line].Amount);
+				}
+				for (int32 Line = 0; Line < MaxRecipeItems; ++Line)
+				{
+					Hasher.AddU16(Recipe.Outputs[Line].Item);
+					Hasher.AddU8(Recipe.Outputs[Line].Amount);
+				}
+			}
 			Hasher.AddU32(static_cast<uint32>(Machines.Num()));
 			for (int32 Index = 0; Index < Machines.Num(); ++Index)
 			{
 				const FMachineParams& Machine = Machines[Index];
-				Hasher.AddU16(Machine.InputItem);
 				Hasher.AddU8(Machine.InputSlots);
 				Hasher.AddU8(Machine.InputLimit);
-				Hasher.AddU16(Machine.OutputItem);
 				Hasher.AddU8(Machine.OutputSlots);
 				Hasher.AddU8(Machine.OutputLimit);
-				Hasher.AddU8(Machine.Ticks);
+				Hasher.AddI32(Machine.Recipe);
 				Hasher.AddU8(Machine.HandOnInterval);
 			}
 			return Hasher.Finish();
 		}
 
 	private:
+		// Whether a recipe is one the simulation can run, given that every item of the table is valid: it takes two ticks or more, makes something, and each of
+		// its lines names an item once and an amount of at least 1
+		[[nodiscard]] bool IsRecipeFine(const FRecipe& Recipe) const
+		{
+			if (Recipe.Ticks < 2 || Recipe.NumInputs > MaxRecipeItems || Recipe.NumOutputs == 0 || Recipe.NumOutputs > MaxRecipeItems)
+			{
+				return false;
+			}
+			return AreLinesFine(Recipe.Inputs, Recipe.NumInputs) && AreLinesFine(Recipe.Outputs, Recipe.NumOutputs);
+		}
+
+		[[nodiscard]] bool AreLinesFine(const FRecipeItem* Lines, int32 Count) const
+		{
+			for (int32 Line = 0; Line < Count; ++Line)
+			{
+				if (!IsItem(Lines[Line].Item) || Lines[Line].Amount == 0)
+				{
+					return false;
+				}
+				for (int32 Other = 0; Other < Line; ++Other)
+				{
+					if (Lines[Other].Item == Lines[Line].Item)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
 		TArray<FItemDef> Items;
 		TArray<FStructureDef> Defs;
+		TArray<FRecipe> Recipes;
 		TArray<FMachineParams> Machines;
 	};
 } // namespace DFSim

@@ -94,6 +94,13 @@ namespace DFSim::Tests
 		return Content.GetMachine(Content.GetDef(static_cast<uint32>(EBuilding::Furnace)));
 	}
 
+	// Ticks the furnace's batch takes
+	uint8 FurnaceTicks()
+	{
+		const FContent Content = FContent::MakeBase();
+		return Content.GetRecipe(FurnaceMachine())->Ticks;
+	}
+
 	uint32 OreStackSize()
 	{
 		return FContent::MakeBase().GetItem(static_cast<uint32>(EItem::Ore)).StackSize;
@@ -510,7 +517,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Bad, FurnaceKind, BareTile);
-		Bad[At + ProgressAt] = FurnaceMachine().Ticks;
+		Bad[At + ProgressAt] = FurnaceTicks();
 		ExpectRefused(TEXT("A batch that has finished but was not collected"), Bad);
 	}
 	{
@@ -532,7 +539,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		const int32 At = AppendSlot(Fine, FurnaceKind, BareTile);
 		Fine[At + FirstStackAt] = static_cast<uint8>(EItem::Ore);
 		Fine[At + FirstStackAt + 2] = FurnaceMachine().InputLimit;
-		Fine[At + ProgressAt] = FurnaceMachine().Ticks - 1;
+		Fine[At + ProgressAt] = FurnaceTicks() - 1;
 		Fine[At + SecondStackAt] = static_cast<uint8>(EItem::Plate);
 		Fine[At + SecondStackAt + 2] = FurnaceMachine().OutputLimit;
 		FFactorySimulation Victim(Seed + 1);

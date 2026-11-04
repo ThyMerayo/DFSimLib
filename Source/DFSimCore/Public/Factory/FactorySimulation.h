@@ -118,13 +118,15 @@ namespace DFSim
 	// Items are rows of the table of items of the content, and the state holds their runtime index (0: no item); saves name them by their permanent id.
 	//
 	// What a kind of structure is and does comes from the content (FContent): a table of kinds, each of which is a machine (see FMachineParams): stacks that take
-	// items in, work that turns them into others, and items handed on. A belt, a miner, a furnace and a chest are all machines with different numbers, and the
-	// simulation never asks which kind a structure is. A tick goes through two systems, each through the slots in order:
+	// items in, a recipe that turns them into others, and items handed on. A belt, a miner, a furnace and a chest are all machines with different numbers, and
+	// the simulation never asks which kind a structure is. A tick goes through two systems, each through the slots in order:
 	//  - Every HandOnInterval ticks a machine hands one item to the structure it faces, if that takes it. A machine that hands on what it takes in (a relay, such
 	//    as a belt) is judged on how it stood when the move began, so a full line does not shift as one: only the item at its head leaves and the gap travels back,
 	//    and when several machines face the same free relay the one with the lowest slot wins and the others wait. Any other machine takes at once.
-	//  - A machine that works starts a batch when it has its input and room for its output, and Ticks ticks later makes the output.
-	// A machine takes an item into the first of its input stacks that holds that item and has room, or else the first empty one.
+	//  - A machine with a recipe starts a batch when every input stack holds its amount and every output stack has room for its amount, takes the inputs, and
+	//    Ticks ticks later puts the outputs in.
+	// A machine with a recipe takes an item into the stack that is for it, if it has room. Any other takes it into the first of its input stacks that holds that
+	// item and has room, or else the first empty one.
 	//
 	// The ore is laid out from the seed when the world is made. Change the layout, the rules or the saved format and
 	// Version goes up, since replays and snapshots from before no longer mean the same. Change the content and its hash changes, so a save made with other
@@ -132,7 +134,7 @@ namespace DFSim
 	class FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 8;
+		static constexpr uint32 Version = 9;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -256,7 +258,7 @@ namespace DFSim
 		[[nodiscard]] uint32 GetMined() const { return Mined; }
 		[[nodiscard]] uint32 GetDelivered() const { return Delivered; }
 
-		// How many items the machines that work on an input (the furnaces) have made so far
+		// How many items the machines that work on an input (the furnaces) have made so far, all the kinds of output of a batch counted
 		[[nodiscard]] uint32 GetSmelted() const { return Smelted; }
 
 		// How many items are in machines that hand on what they take in (the belts) now
@@ -628,8 +630,8 @@ namespace DFSim
 		}
 
 		// What a saved slot may hold. A free slot holds nothing but its generation and its place on the free list. A taken one is on a cell of the map and not on
-		// the free list, and holds known values only: stacks that are empty or hold an item up to their limit, input stacks only of the item they take and output
-		// stacks only of the item the machine makes, none beyond the machine's own, a batch only in a machine that works and within its length, and a kind that
+		// the free list, and holds known values only: stacks that are empty or hold an item up to their limit, the stacks of a recipe's lines only of the item of
+		// their line, none beyond the machine's own, a batch only in a machine that works and within its length, and a kind that
 		// needs ore only on ore, so that one state has exactly one set of bytes.
 		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Terrain) const
 		{
@@ -653,7 +655,7 @@ namespace DFSim
 					continue;
 				}
 				const bool bInput = Index < Machine->InputSlots;
-				const ItemIndex Only = bInput ? Machine->InputItem : Machine->OutputItem;
+				const ItemIndex Only = Content.BoundItem(*Machine, Index);
 				const uint8 Limit = bInput ? Machine->InputLimit : Machine->OutputLimit;
 				if (Stack.Count == 0 || Stack.Count > Content.StackLimit(Stack.Item, Limit) || (Only != 0 && Stack.Item != Only))
 				{
@@ -664,7 +666,8 @@ namespace DFSim
 			{
 				return Header.Direction == 0 && Header.Owner == 0 && Header.Cell == -1 && Loaded.Progress[Slot] == 0;
 			}
-			if (Loaded.Progress[Slot] >= (Machine->Ticks == 0 ? 1 : Machine->Ticks))
+			const FRecipe* Recipe = Content.GetRecipe(*Machine);
+			if (Loaded.Progress[Slot] >= (Recipe == nullptr ? 1 : Recipe->Ticks))
 			{
 				return false;
 			}
@@ -827,22 +830,54 @@ namespace DFSim
 			return Empty;
 		}
 
-		// The stack of a taken slot that an item taken in from outside would go into, or -1: none when the machine does not take that item
+		// The stack of a taken slot that an item taken in from outside would go into, or -1: none when the machine does not take that item or it has no room
 		[[nodiscard]] int32 InputStackFor(EntitySlot Slot, ItemIndex Item) const
 		{
 			const FMachineParams& Machine = MachineOf(Slot);
-			if (Machine.InputSlots == 0 || (Machine.InputItem != 0 && Machine.InputItem != Item))
+			if (Machine.InputSlots == 0)
 			{
 				return -1;
 			}
-			return FindStack(Slot, 0, Machine.InputSlots, Item, Machine.InputLimit);
+			if (Machine.Recipe < 0)
+			{
+				return FindStack(Slot, 0, Machine.InputSlots, Item, Machine.InputLimit);
+			}
+			// The stack of a recipe's line is for its item alone
+			for (int32 Index = 0; Index < Machine.InputSlots; ++Index)
+			{
+				if (Content.BoundItem(Machine, Index) == Item)
+				{
+					return Entities.Stacks[Slot * Stride + Index].Count < Content.StackLimit(Item, Machine.InputLimit) ? Slot * Stride + Index : -1;
+				}
+			}
+			return -1;
 		}
 
-		// The stack that the next output of a machine that works would go into, or -1 when they are full
-		[[nodiscard]] int32 OutputStackFor(EntitySlot Slot) const
+		// Whether every output stack of a machine that works has room for the amount its recipe makes
+		[[nodiscard]] bool HasRoomForOutputs(EntitySlot Slot, const FMachineParams& Machine, const FRecipe& Recipe) const
 		{
-			const FMachineParams& Machine = MachineOf(Slot);
-			return FindStack(Slot, Machine.InputSlots, Machine.OutputSlots, Machine.OutputItem, Machine.OutputLimit);
+			for (int32 Line = 0; Line < Recipe.NumOutputs; ++Line)
+			{
+				const FStack& Stack = Entities.Stacks[Slot * Stride + Machine.InputSlots + Line];
+				if (Stack.Count + Recipe.Outputs[Line].Amount > Content.StackLimit(Recipe.Outputs[Line].Item, Machine.OutputLimit))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// Whether every input stack of a machine that works holds the amount its recipe takes
+		[[nodiscard]] bool HasInputs(EntitySlot Slot, const FRecipe& Recipe) const
+		{
+			for (int32 Line = 0; Line < Recipe.NumInputs; ++Line)
+			{
+				if (Entities.Stacks[Slot * Stride + Line].Count < Recipe.Inputs[Line].Amount)
+				{
+					return false;
+				}
+			}
+			return true;
 		}
 
 		// Puts one item on a stack found by one of the above, which is of that item or empty
@@ -956,7 +991,8 @@ namespace DFSim
 					continue;
 				}
 				const FMachineParams& Machine = MachineOf(Slot);
-				if (Machine.Ticks == 0)
+				const FRecipe* Recipe = Content.GetRecipe(Machine);
+				if (Recipe == nullptr)
 				{
 					continue;
 				}
@@ -965,48 +1001,46 @@ namespace DFSim
 				{
 					EntityHash.MarkDirty(Slot);
 					++Progress;
-					if (Progress >= Machine.Ticks)
+					if (Progress >= Recipe->Ticks)
 					{
-						// A batch only starts with room for its output, which nothing else fills, but a loaded state need not have been made that way: it waits
-						const int32 Out = OutputStackFor(Slot);
-						if (Out < 0)
+						// A batch only starts with room for its outputs, which nothing else fills, but a loaded state need not have been made that way: it waits
+						if (!HasRoomForOutputs(Slot, Machine, *Recipe))
 						{
 							--Progress;
 						}
 						else
 						{
 							Progress = 0;
-							Put(Slot, Out, Machine.OutputItem);
+							uint32 Made = 0;
+							for (int32 Line = 0; Line < Recipe->NumOutputs; ++Line)
+							{
+								FStack& Stack = Entities.Stacks[Slot * Stride + Machine.InputSlots + Line];
+								Stack.Item = Recipe->Outputs[Line].Item;
+								Stack.Count = static_cast<ItemCount>(Stack.Count + Recipe->Outputs[Line].Amount);
+								Made += Recipe->Outputs[Line].Amount;
+							}
 							if (Machine.InputSlots == 0)
 							{
-								++Mined;
+								Mined += Made;
 							}
 							else
 							{
-								++Smelted;
+								Smelted += Made;
 							}
 						}
 					}
 				}
-				// A batch starts when there is an input to take and room for its output
-				if (Progress == 0 && OutputStackFor(Slot) >= 0)
+				// A batch starts when there are the inputs to take and room for the outputs
+				if (Progress == 0 && HasInputs(Slot, *Recipe) && HasRoomForOutputs(Slot, Machine, *Recipe))
 				{
-					int32 Taken = -1;
-					for (int32 Index = 0; Index < Machine.InputSlots && Taken < 0; ++Index)
+					EntityHash.MarkDirty(Slot);
+					for (int32 Line = 0; Line < Recipe->NumInputs; ++Line)
 					{
-						Taken = Entities.Stacks[Slot * Stride + Index].Count > 0 ? Slot * Stride + Index : -1;
+						FStack& Stack = Entities.Stacks[Slot * Stride + Line];
+						Stack.Count = static_cast<ItemCount>(Stack.Count - Recipe->Inputs[Line].Amount);
+						Stack.Item = Stack.Count == 0 ? 0 : Stack.Item;
 					}
-					if (Machine.InputSlots == 0 || Taken >= 0)
-					{
-						EntityHash.MarkDirty(Slot);
-						if (Taken >= 0)
-						{
-							FStack& Stack = Entities.Stacks[Taken];
-							--Stack.Count;
-							Stack.Item = Stack.Count == 0 ? 0 : Stack.Item;
-						}
-						Progress = 1;
-					}
+					Progress = 1;
 				}
 			}
 		}
