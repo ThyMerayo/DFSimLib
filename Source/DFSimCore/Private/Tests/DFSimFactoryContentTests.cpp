@@ -688,7 +688,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("A chest"), Sim.Apply(PlaceKind(X + 2, Y, BigChest)), EFactoryResult::Done);
 		TestTrue(TEXT("A plate on the belt"), Sim.Inject(X, Y, PlateItem));
 		StepTicks(Sim, 4);
-		TestEqual(TEXT("One batch made"), Sim.GetSmelted(), 1u);
+		TestEqual(TEXT("One batch made"), Sim.GetProduced(), 1u);
 		TestEqual(TEXT("It came out as ore"), Sim.GetStored(X + 2, Y, OreItem), 1u);
 		TestEqual(TEXT("And not as plates"), Sim.GetStored(X + 2, Y, PlateItem), 0u);
 		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
@@ -723,7 +723,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Nothing made yet"), Sim.GetTile(X + 1, Y).Output, 0u);
 		StepTicks(Sim, 1);
 		TestEqual(TEXT("Three items made in all, two plates and an ore"), Sim.GetTile(X + 1, Y).Output, 3u);
-		TestEqual(TEXT("Counted as three"), Sim.GetSmelted(), 3u);
+		TestEqual(TEXT("Counted as three"), Sim.GetProduced(), 3u);
 		TestEqual(TEXT("Two plates"), Sim.GetStored(X + 1, Y, PlateItem), 2u);
 		TestEqual(TEXT("And an ore"), Sim.GetStored(X + 1, Y, OreItem), 1u);
 		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
@@ -751,7 +751,7 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("A plate"), Sim.Inject(X, Y, PlateItem));
 			StepTicks(Sim, 6);
 		}
-		TestEqual(TEXT("Only the first was made: its plates fill the stack"), Sim.GetSmelted(), 3u);
+		TestEqual(TEXT("Only the first was made: its plates fill the stack"), Sim.GetProduced(), 3u);
 		TestEqual(TEXT("The second batch's inputs wait"), Sim.GetTile(X + 1, Y).Input, 3u);
 		TestEqual(TEXT("Idle"), static_cast<int32>(Sim.GetTile(X + 1, Y).Progress), 0);
 		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());

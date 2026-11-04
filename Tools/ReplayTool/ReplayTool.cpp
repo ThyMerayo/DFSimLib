@@ -344,7 +344,7 @@ static int FactoryGame(int Argc, char** Argv)
 		return 1;
 	}
 	PrintChecksums(Replay);
-	std::printf("world buildings %d placed %u removed %u refused %u mined %u delivered %u smelted %u on-belts %d\n", Restored.CountBuildings(), Restored.GetPlaced(), Restored.GetRemoved(), Restored.GetRefused(), Restored.GetMined(), Restored.GetDelivered(), Restored.GetSmelted(), Restored.CountItemsOnBelts());
+	std::printf("world buildings %d placed %u removed %u refused %u mined %u delivered %u produced %u on-belts %d\n", Restored.CountBuildings(), Restored.GetPlaced(), Restored.GetRemoved(), Restored.GetRefused(), Restored.GetMined(), Restored.GetDelivered(), Restored.GetProduced(), Restored.CountItemsOnBelts());
 	std::printf("restore ok\n");
 	return 0;
 }

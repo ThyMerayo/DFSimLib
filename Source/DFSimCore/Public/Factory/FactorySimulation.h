@@ -259,7 +259,7 @@ namespace DFSim
 		[[nodiscard]] uint32 GetDelivered() const { return Delivered; }
 
 		// How many items the machines that work on an input (the furnaces) have made so far, all the kinds of output of a batch counted
-		[[nodiscard]] uint32 GetSmelted() const { return Smelted; }
+		[[nodiscard]] uint32 GetProduced() const { return Produced; }
 
 		// How many items are in machines that hand on what they take in (the belts) now
 		[[nodiscard]] int32 CountItemsOnBelts() const
@@ -372,7 +372,7 @@ namespace DFSim
 			Out.WriteU32(Refused);
 			Out.WriteU32(Mined);
 			Out.WriteU32(Delivered);
-			Out.WriteU32(Smelted);
+			Out.WriteU32(Produced);
 			Out.WriteU64(ContentHash);
 			Out.WriteU32(static_cast<uint32>(Entities.FreeHead));
 			Out.WriteU32(static_cast<uint32>(Entities.Num()));
@@ -411,7 +411,7 @@ namespace DFSim
 			const uint32 LoadedRefused = In.ReadU32();
 			const uint32 LoadedMined = In.ReadU32();
 			const uint32 LoadedDelivered = In.ReadU32();
-			const uint32 LoadedSmelted = In.ReadU32();
+			const uint32 LoadedProduced = In.ReadU32();
 			const uint64 LoadedContentHash = In.ReadU64();
 			const EntitySlot LoadedFreeHead = static_cast<EntitySlot>(In.ReadU32());
 			const uint32 SlotCount = In.ReadU32();
@@ -508,7 +508,7 @@ namespace DFSim
 			Refused = LoadedRefused;
 			Mined = LoadedMined;
 			Delivered = LoadedDelivered;
-			Smelted = LoadedSmelted;
+			Produced = LoadedProduced;
 			Ore = LoadedOre;
 			Entities = Loaded;
 			CellEntity = LoadedCells;
@@ -566,7 +566,7 @@ namespace DFSim
 			Hasher.AddU32(Refused);
 			Hasher.AddU32(Mined);
 			Hasher.AddU32(Delivered);
-			Hasher.AddU32(Smelted);
+			Hasher.AddU32(Produced);
 			Hasher.AddU64(ContentHash);
 			Hasher.AddU64(TerrainHash);
 			Hasher.AddI32(Entities.FreeHead);
@@ -1025,7 +1025,7 @@ namespace DFSim
 							}
 							else
 							{
-								Smelted += Made;
+								Produced += Made;
 							}
 						}
 					}
@@ -1065,6 +1065,6 @@ namespace DFSim
 		uint32 Refused = 0;
 		uint32 Mined = 0;
 		uint32 Delivered = 0;
-		uint32 Smelted = 0;
+		uint32 Produced = 0;
 	};
 } // namespace DFSim

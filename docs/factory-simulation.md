@@ -64,7 +64,7 @@ Every number above is a parameter of the content, not of the code.
 
 - `GetMined`: what machines with no input made;
 - `GetDelivered`: what machines that only keep what they take took in;
-- `GetSmelted`: what machines that work on an input made.
+- `GetProduced`: what machines that work on an input made.
 
 A batch counts every item it makes, so one that makes two plates and an ore adds three.
 
@@ -199,7 +199,7 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 
 - **`ReplayTool factory`** records a random game of building and removing, aimed past the edges and at taken tiles on purpose so that refusals are part of it. It snapshots the world partway, restores the bytes into another simulation and checks the rest of the game against the full run. Its output is in `golden.txt` and compared across the six builds.
 - **On the lockstep layer.** The factory runs like any `ISimulation`: build `FFactorySimulation` from the session seed in the factory function and queue `FCommand`s of type `EFactoryCommand`. The lockstep layer stamps who sent each command, so a building's owner is the player who asked.
-- **Smoke test.** `Scripts/RunListenServerSmoke.py --factory` plays it over two real processes. Both players keep building a miner, belt, furnace, belt and chest line; whoever's command comes first in the agreed order wins and the other's is refused, alike on both. Both must end with the same checksums, five buildings and ore mined, smelted and stored. With `--late` the client joins the running factory through a snapshot.
+- **Smoke test.** `Scripts/RunListenServerSmoke.py --factory` plays it over two real processes. Both players keep building a miner, belt, furnace, belt and chest line; whoever's command comes first in the agreed order wins and the other's is refused, alike on both. Both must end with the same checksums, five buildings and ore mined, produced and stored. With `--late` the client joins the running factory through a snapshot.
 
 ## Tests
 
