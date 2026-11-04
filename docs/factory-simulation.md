@@ -17,14 +17,14 @@ The game itself: the world, the rules of building and the flow of items. It is a
 
 `FFactorySimulation` (`Factory/FactorySimulation.h`) is built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, and the furnace that turns ore into plates. More machines and recipes come next.
 
-What a structure is and does comes from data, not code: a table of items, a table of recipes and a table of kinds, each kind being a *machine* (stacks that take items in, recipes it can work, items handed on). The simulation never asks which kind a structure is.
+What a structure is and does comes from data, not code: a table of items, a table of recipes and a table of kinds, each kind being a *machine* (stacks that take items in, a recipe it works, items handed on). The simulation never asks which kind a structure is.
 
 ## The world and its commands
 
 - **Grid.** `Width` by `Height` cells, addressed by column and row, all integers, so there is nothing to round.
 - **Terrain.** One value per cell: whether there is ore under it. It is laid out from the seed as a few diamond-shaped deposits and never changes.
 - **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace or chest, with the way it faces and the player who built it.
-- **Commands.** `EFactoryCommand` has three: `Place` (X, Y, kind, direction), `Remove` (X, Y) and `SetRecipe` (X, Y, recipe). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
+- **Commands.** `EFactoryCommand` has two: `Place` (X, Y, kind, direction) and `Remove` (X, Y). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
 
 A command is refused, leaving the world as it was, when it:
 
@@ -32,8 +32,7 @@ A command is refused, leaving the world as it was, when it:
 - names a kind the content does not have, or a direction that does not exist;
 - lands on a taken tile;
 - puts a structure that needs ore where there is none;
-- takes down, or sets the recipe of, an empty tile;
-- names a recipe the machine on the tile cannot work;
+- takes down an empty tile;
 - is unknown.
 
 The result is an `EFactoryResult`, and `Step` counts the refusals in the state, so a peer that refuses differently diverges at the next checkpoint.
@@ -79,7 +78,7 @@ What a kind of structure is comes from the content, `FContent` in `Factory/Facto
 
 - **Table of items.** Each row has a permanent id and a stack size, the most of that item one stack of a machine holds. The base content gives every item the same (100); the field is per item so that it can differ.
 - **Table of kinds.** Each row has a permanent id (never reused or renumbered), whether it can only be placed on ore, and the row of the table of machines it is.
-- **Runtime indices.** An item, a kind or a recipe is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. That is what the state, the parameters and the `Place` and `SetRecipe` commands hold; saves name items, kinds and recipes by id.
+- **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
 - **Names for the base content.** `EItem` and `EBuilding` only name the base content's indices for the view, the bot and the tests. The simulation never refers to them.
 
 ### Recipes
@@ -92,7 +91,7 @@ A recipe says what a batch of work turns into what (`FRecipe`, a row of the tabl
 | `Inputs`, `NumInputs` | Up to 4 lines of an item and an amount (`FRecipeItem`) that a batch takes out of the machine. None: it makes its outputs out of nothing |
 | `Outputs`, `NumOutputs` | One to 4 lines of an item and an amount that a batch puts into it |
 
-The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe has a permanent id, never reused or renumbered and not zero, and a runtime index, its position in the table counting from 1 (0 is none); saves name it by id and the state and the `SetRecipe` command hold the index.
+The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe is found by its row: nothing but a machine refers to it, and saves do not name it, so it has no id yet.
 
 The base content has two: mining (nothing into an ore, 16 ticks) and smelting (an ore into a plate, 32 ticks).
 
@@ -104,12 +103,10 @@ One component describes what every structure does (`FMachineParams`): it takes i
 |---|---|
 | `InputSlots`, `InputLimit` | Input stacks that take items in, and the limit of each |
 | `OutputSlots`, `OutputLimit` | Output stacks that hold what it makes, and the limit of each |
-| `FirstRecipe`, `NumRecipes` | The recipes it can work: that many rows of the table of recipes from that one on, the first being the one a new structure works. None: -1 and 0 |
+| `Recipe` | The row of the recipe it works, or -1 for none |
 | `HandOnInterval` | Every this many ticks (0: never) it hands one item on, from its output stacks, or from its input stacks when it has no output ones |
 
-Without a recipe a machine has input stacks only, and any item goes into any of them. With recipes, its stacks are the lines of the one it works: input stack *i* holds only the *i*-th input and output stack *j* only the *j*-th output. It has as many stacks of each side as the recipe with the most lines has (`InputSlots` and `OutputSlots`), a recipe with fewer lines leaves the last ones empty and unused, and each limit is at least the amount of every line on its side, in every recipe.
-
-**Choosing the recipe.** Which of its recipes a structure works is part of its state (a recipe index per slot, saved by id and hashed). A new structure works the first of its machine's. The `SetRecipe` command changes it to another the machine can work: what the machine held and the batch it was on are lost, since its stacks are the lines of the recipe it had, and the items are not counted anywhere. Telling it the recipe it already works does nothing. Taking the structure down clears the recipe with the rest of the slot. The base content has no machine with a choice yet; the tests run a foundry that has two.
+Without a recipe a machine has input stacks only, and any item goes into any of them. With one, its stacks are the lines of the recipe: input stack *i* holds only the *i*-th input and output stack *j* only the *j*-th output, so `InputSlots` and `OutputSlots` equal the number of lines, and each limit is at least the amount of every line on its side.
 
 The base content is four rows of that table:
 
@@ -126,10 +123,10 @@ There is no other component and no rule about which kinds go together: new struc
 
 `Validate` is what a loader of a table runs, and what the tests run on made-up tables. It checks that:
 
-- ids of items, kinds and recipes are not zero and ascend, and no stack size is zero;
+- ids of items and kinds are not zero and ascend, and no stack size is zero;
 - every kind has a machine that exists, and every machine holds something and only has limits for stacks that exist;
 - a recipe takes at least two ticks, makes something, has at most 4 lines on each side, and each line names an item that exists, once, with an amount of at least 1;
-- the recipes of a machine exist, and the machine has exactly as many input and output stacks as the recipe with the most lines has on that side, each able to hold the amount of every line of every recipe, so that a batch can always start and finish;
+- the recipe of a machine exists, and the machine has exactly as many input and output stacks as the recipe has lines, each able to hold the amount of its line, so that a batch can always start and finish;
 - a machine with no recipe has no output stacks.
 
 A table that passes cannot make the simulation read outside an array or wait for ever. The simulation trusts it and does not check again.
@@ -158,7 +155,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 - packs and mods, the editor asset and the bake;
 - boxes, ports and sockets;
-- a way to choose a recipe in the view, recipe sets that are a table of their own (a machine takes a run of rows of the table of recipes now, so one recipe in two sets is two rows), and giving back what a machine held when its recipe changes;
+- a machine that can work one of several recipes, chosen by a player: that needs a command, a recipe in the state and permanent ids for recipes;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
@@ -188,14 +185,14 @@ The hash of the world is the counters, the hash of the content, the terrain, the
 
 ### Save and load
 
-Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind, item and recipe by its permanent id. One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
+Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and item by its permanent id. One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
 
 `Load` rejects a state that could not have been saved:
 
-- **Content:** made with other content, kinds, items or recipes the content does not have.
+- **Content:** made with other content, kinds or items the content does not have.
 - **Slots:** a miner on bare ground, an unknown direction, a free slot with an owner, a facing or anything in it, two structures on a cell, a cell off the map, more slots than cells.
-- **Stacks:** a stack over its limit, a stack of no item with some in it or of an item with none, an input stack of an item the recipe does not take, an output stack of an item it does not make, a stack beyond the lines of the recipe or that a machine does not have.
-- **Work:** a batch in a machine that does no work, or past its length; a recipe on a machine that has none, none on one that has, or one the machine cannot work.
+- **Stacks:** a stack over its limit, a stack of no item with some in it or of an item with none, an input stack of an item the machine does not take, an output stack of an item it does not make, a stack a machine does not have.
+- **Work:** a batch in a machine that does no work, or past its length.
 - **Free list:** one that loops, runs off the slots, holds a taken slot or leaves a free one out.
 
 ## Running it
@@ -212,6 +209,6 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 - `Flow`: a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest.
 - `Furnace`: ore to plate to chest tick by tick, plates refused, a furnace that fills up, a miner feeding one directly.
 - `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
-- `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, a mill of several inputs and outputs, a foundry that is told which of two recipes to work (what it takes, what it drops, what is refused), kinds that are not there refused, and saves that name kinds, items and recipes by id and are refused by other content.
+- `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
 - `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
 - `Save`: play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included.
