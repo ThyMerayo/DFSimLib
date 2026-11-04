@@ -91,7 +91,7 @@ A recipe says what a batch of work turns into what (`FRecipe`, a row of the tabl
 | `Inputs`, `NumInputs` | Up to 4 lines of an item and an amount (`FRecipeItem`) that a batch takes out of the machine. None: it makes its outputs out of nothing |
 | `Outputs`, `NumOutputs` | One to 4 lines of an item and an amount that a batch puts into it |
 
-The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe is found by its row: nothing but a machine refers to it, and saves do not name it, so it has no id yet.
+The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe is found by its row: nothing but a machine refers to it, and saves do not name it, so it has no id yet. A kind works one recipe for good: its look and its number of inputs and outputs go with it, so nothing in the game changes it.
 
 The base content has two: mining (nothing into an ore, 16 ticks) and smelting (an ore into a plate, 32 ticks).
 
@@ -155,7 +155,6 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 - packs and mods, the editor asset and the bake;
 - boxes, ports and sockets;
-- a machine that can work one of several recipes, chosen by a player: that needs a command, a recipe in the state and permanent ids for recipes;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
