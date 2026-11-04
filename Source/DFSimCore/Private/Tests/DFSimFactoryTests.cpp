@@ -863,6 +863,102 @@ bool FDFSimFactoryFurnaceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryAssemblerTest, "DFSim.Core.Factory.Assembler", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryAssemblerTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	const int32 Belt = static_cast<int32>(EBuilding::Belt);
+	const int32 Assembler = static_cast<int32>(EBuilding::Assembler);
+	const int32 Chest = static_cast<int32>(EBuilding::Chest);
+	const int32 East = static_cast<int32>(EDirection::East);
+	const int32 South = static_cast<int32>(EDirection::South);
+	const int32 Row = 10;
+	const uint32 Ore = static_cast<uint32>(EItem::Ore);
+	const uint32 Plate = static_cast<uint32>(EItem::Plate);
+	const uint32 Gear = static_cast<uint32>(EItem::Gear);
+
+	// An ore belt and a plate belt feed the assembler from two sides, and a belt takes the gears to a chest
+	const auto Build = [&](FFactorySimulation& Sim) {
+		return Sim.Apply(Place(5, Row, Belt, East)) == EFactoryResult::Done && Sim.Apply(Place(6, Row, Assembler, East)) == EFactoryResult::Done
+			&& Sim.Apply(Place(6, Row - 1, Belt, South)) == EFactoryResult::Done && Sim.Apply(Place(7, Row, Belt, East)) == EFactoryResult::Done
+			&& Sim.Apply(Place(8, Row, Chest, East)) == EFactoryResult::Done;
+	};
+
+	{
+		FFactorySimulation Sim(1);
+		TestTrue(TEXT("Built"), Build(Sim));
+		TestTrue(TEXT("An ore"), Sim.Inject(5, Row, Ore));
+		TestTrue(TEXT("A plate"), Sim.Inject(6, Row - 1, Plate));
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("Both are in, one in each stack"), int32(Sim.GetTile(6, Row).Input), 2);
+		TestEqual(TEXT("The ore"), Sim.GetStored(6, Row, Ore), 1u);
+		TestEqual(TEXT("The plate"), Sim.GetStored(6, Row, Plate), 1u);
+		TestEqual(TEXT("A batch needs two plates, so none has started"), int32(Sim.GetTile(6, Row).Progress), 0);
+
+		// The second plate starts it, whichever tick the belt hands it over
+		TestTrue(TEXT("Another plate"), Sim.Inject(6, Row - 1, Plate));
+		int32 Waited = 0;
+		while (Sim.GetTile(6, Row).Progress == 0 && Waited < 8)
+		{
+			StepTicks(Sim, 1);
+			++Waited;
+		}
+		TestEqual(TEXT("The batch started"), int32(Sim.GetTile(6, Row).Progress), 1);
+		TestEqual(TEXT("It took the ore and both plates"), int32(Sim.GetTile(6, Row).Input), 0);
+		StepTicks(Sim, 46);
+		TestEqual(TEXT("Not made after 47 ticks of it"), Sim.GetProduced(), 0u);
+		StepTicks(Sim, 1);
+		TestEqual(TEXT("A gear after 48"), Sim.GetProduced(), 1u);
+		TestEqual(TEXT("Waiting in the assembler"), Sim.GetStored(6, Row, Gear), 1u);
+		StepTicks(Sim, 12);
+		TestEqual(TEXT("It reached the chest as a gear"), Sim.GetStored(8, Row, Gear), 1u);
+		TestEqual(TEXT("And nothing else did"), Sim.GetStored(8, Row, Ore) + Sim.GetStored(8, Row, Plate), 0u);
+		TestEqual(TEXT("Delivered"), Sim.GetDelivered(), 1u);
+		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	{
+		// Plates alone make nothing, and a gear is not taken in: it waits on the belt
+		FFactorySimulation Sim(1);
+		TestTrue(TEXT("Built"), Build(Sim));
+		TestTrue(TEXT("A plate"), Sim.Inject(6, Row - 1, Plate));
+		StepTicks(Sim, 8);
+		TestTrue(TEXT("Another plate"), Sim.Inject(6, Row - 1, Plate));
+		StepTicks(Sim, 100);
+		TestEqual(TEXT("Both plates are in"), Sim.GetStored(6, Row, Plate), 2u);
+		TestEqual(TEXT("Nothing started without the ore"), int32(Sim.GetTile(6, Row).Progress), 0);
+		TestTrue(TEXT("A gear on the ore belt"), Sim.Inject(5, Row, Gear));
+		StepTicks(Sim, 20);
+		TestEqual(TEXT("Still on the belt"), int32(Sim.GetTile(5, Row).Item), int32(Gear));
+		TestEqual(TEXT("Not taken in"), Sim.GetStored(6, Row, Gear), 0u);
+		TestEqual(TEXT("Incremental hash"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	{
+		// Fed steadily, the assembler keeps working, and saved and restored partway the rest of the game is the same
+		FFactorySimulation Sim(1);
+		TestTrue(TEXT("Built"), Build(Sim));
+		for (int32 Round = 0; Round < 12; ++Round)
+		{
+			(void)Sim.Inject(5, Row, Ore);
+			(void)Sim.Inject(6, Row - 1, Plate);
+			StepTicks(Sim, 20);
+		}
+		TestTrue(TEXT("Some gears made"), Sim.GetProduced() >= 1u);
+		const FSnapshot Snapshot = FSnapshot::Capture(Sim, FFactorySimulation::Version);
+		FFactorySimulation Copy(99);
+		TestTrue(TEXT("Restored"), Snapshot.Restore(Copy, FFactorySimulation::Version));
+		TestEqual(TEXT("The same state"), Copy.Hash(), Sim.Hash());
+		StepTicks(Sim, 200);
+		StepTicks(Copy, 200);
+		TestEqual(TEXT("The same state 200 ticks on"), Copy.Hash(), Sim.Hash());
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryEntitiesTest, "DFSim.Core.Factory.Entities", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactoryEntitiesTest::RunTest(const FString& Parameters)

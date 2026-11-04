@@ -15,7 +15,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 
 ## Overview
 
-`FFactorySimulation` (`Factory/FactorySimulation.h`) is built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, and the furnace that turns ore into plates. More machines and recipes come next.
+`FFactorySimulation` (`Factory/FactorySimulation.h`) is built up in steps. So far it is the world, the rules of building and the flow of items from miners along belts into chests and furnaces, the furnace that turns ore into plates and the assembler that turns ore and plates into gears. More machines and recipes come next.
 
 What a structure is and does comes from data, not code: a table of items, a table of recipes and a table of kinds, each kind being a *machine* (stacks that take items in, a recipe it works, items handed on). The simulation never asks which kind a structure is.
 
@@ -23,7 +23,7 @@ What a structure is and does comes from data, not code: a table of items, a tabl
 
 - **Grid.** `Width` by `Height` cells, addressed by column and row, all integers, so there is nothing to round.
 - **Terrain.** One value per cell: whether there is ore under it. It is laid out from the seed as a few diamond-shaped deposits and never changes.
-- **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace or chest, with the way it faces and the player who built it.
+- **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace, assembler or chest, with the way it faces and the player who built it.
 - **Commands.** `EFactoryCommand` has two: `Place` (X, Y, kind, direction) and `Remove` (X, Y). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
 
 A command is refused, leaving the world as it was, when it:
@@ -41,7 +41,7 @@ The result is an `EFactoryResult`, and `Step` counts the refusals in the state, 
 
 A tick carries out the commands, then runs two systems, each going through the slots in order and doing what the machine of a structure's kind says: **hand on**, then **work**.
 
-**Handing on.** Every `HandOnInterval` ticks a machine hands one item to the structure it faces, if that takes it. In the base content the belt does so every 4 ticks, the furnace (its plates) every 4, and the miner as soon as it has an ore.
+**Handing on.** Every `HandOnInterval` ticks a machine hands one item to the structure it faces, if that takes it. In the base content the belt does so every 4 ticks, the furnace (its plates) and the assembler (its gears) every 4, and the miner as soon as it has an ore.
 
 - A *relay* is a machine that hands on what it takes in, such as the belt. It is judged as the move begins, so a full line does not shift as one: only the head leaves and the gap travels back.
 - Where several machines face one free relay, the one in the lowest slot goes first. That is the one built first unless slots were reused (see [Entities](#entities)), not the one that stands furthest up or left.
@@ -49,12 +49,13 @@ A tick carries out the commands, then runs two systems, each going through the s
 
 **Taking items in.** A machine only takes an item it is meant to take.
 
-- A machine with a recipe has a stack for each input of the recipe and puts the item into its own, if that has room. The furnace takes ore only, up to 4.
+- A machine with a recipe has a stack for each input of the recipe and puts the item into its own, if that has room. The furnace takes ore only, up to 4; the assembler takes ore into its first stack and plates into its second, up to 4 of each.
 - Any other machine puts an item into the first of its input stacks that holds that item and has room, or else the first empty one. The belt takes any item, one at a time; the chest takes anything.
 
 **Working.** A machine with a recipe starts a batch when every input stack holds the amount the recipe takes and every output stack has room for the amount it makes. The batch takes its inputs at once, and the outputs appear `Ticks` ticks later, all together.
 
 - The furnace makes one plate from one ore in 32 ticks and holds up to 4 plates. With nowhere to send them it fills up and stops, and the belts behind it back up.
+- The assembler makes one gear from one ore and two plates in 48 ticks and holds up to 4 gears. It waits until both stacks have what the recipe takes, so a line of ore alone, or of plates alone, makes nothing; it takes from any belt that faces it, so ore and plates come on two belts from two sides.
 - The miner makes an ore out of nothing in 16 ticks and holds one.
 - A chest has 8 stacks, each of one item and holding up to the stack size of that item (100 in the base content). It is full when none can take the item.
 
@@ -93,7 +94,7 @@ A recipe says what a batch of work turns into what (`FRecipe`, a row of the tabl
 
 The items within `Inputs`, and within `Outputs`, are all different and every amount is at least 1. A recipe is found by its row: nothing but a machine refers to it, and saves do not name it, so it has no id yet. A kind works one recipe for good: its look and its number of inputs and outputs go with it, so nothing in the game changes it.
 
-The base content has two: mining (nothing into an ore, 16 ticks) and smelting (an ore into a plate, 32 ticks).
+The base content has three: mining (nothing into an ore, 16 ticks), smelting (an ore into a plate, 32 ticks) and assembling (an ore and two plates into a gear, 48 ticks).
 
 ### Machines
 
@@ -108,13 +109,14 @@ One component describes what every structure does (`FMachineParams`): it takes i
 
 Without a recipe a machine has input stacks only, and any item goes into any of them. With one, its stacks are the lines of the recipe: input stack *i* holds only the *i*-th input and output stack *j* only the *j*-th output, so `InputSlots` and `OutputSlots` equal the number of lines, and each limit is at least the amount of every line on its side.
 
-The base content is four rows of that table:
+The base content is five rows of that table:
 
 | Kind | As a machine |
 |---|---|
 | Belt | One input stack of one, any item, hands on |
 | Miner | One output stack of one, works the mining recipe, hands on |
 | Furnace | An input stack of ore and an output stack of plates, works the smelting recipe |
+| Assembler | An input stack of ore, one of plates and an output stack of gears, works the assembling recipe |
 | Chest | Eight input stacks, nothing else |
 
 There is no other component and no rule about which kinds go together: new structures are new numbers. The placement rule (needs ore) is a flag of the kind, not of the machine.
@@ -207,6 +209,7 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 - `Rules`: every result of building and removing.
 - `Flow`: a line from miner to chest tick by tick, a backed-up line, a full line, two belts into one, a full chest.
 - `Furnace`: ore to plate to chest tick by tick, plates refused, a furnace that fills up, a miner feeding one directly.
+- `Assembler`: an ore and two plates from two belts to a gear in the chest, tick by tick, plates alone making nothing, a gear refused, and a save restored partway.
 - `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
 - `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
 - `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
