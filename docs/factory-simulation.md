@@ -73,7 +73,7 @@ Nothing is created or lost on the way except by taking a structure down. `Inject
 
 ## Content
 
-What a kind of structure is comes from the content, `FContent` in `Factory/FactoryContent.h`. The simulation is given it when it is made (`FFactorySimulation(Seed, Content)`; the default is `FContent::MakeBase()`, the four kinds above). It follows the design in [Structure definitions](structure-definitions.md).
+What a kind of structure is comes from the content, `FContent` in `Factory/FactoryContent.h`. The simulation is given it when it is made (`FFactorySimulation(Seed, Content)`; the default is `FContent::MakeBase()`, the built-in base content, which the game itself gets from its [Data Assets](content-assets.md) instead and which is its oracle in tests). It follows the design in [Structure definitions](structure-definitions.md).
 
 ### Items and kinds
 
@@ -155,7 +155,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 ### Not built yet
 
-- packs and mods, the editor asset and the bake;
+- several packs, mods and the bake (the editor assets and one pack are [built](content-assets.md));
 - boxes, ports and sockets;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
