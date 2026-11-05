@@ -267,10 +267,11 @@ namespace DFSim::Tests::ContentTests
 		return SourceRecipe(static_cast<uint32>(EItem::Ore), 2);
 	}
 
-	// Where the first slot of a save starts, and where its kind and its first stack are
+	// Where the first slot of a save starts, and where the id of its kind and of its first stack are. Each id has a byte before it, the position of its pack among
+	// the packs of the content.
 	constexpr int32 FirstSlotAt = 4 + 8 + 8 + 24 + 8 + 4 + 4 + FFactorySimulation::TileCount;
-	constexpr int32 KindOffset = 12;
-	constexpr int32 FirstStackOffset = 17;
+	constexpr int32 KindOffset = 13;
+	constexpr int32 FirstStackOffset = 19;
 } // namespace DFSim::Tests::ContentTests
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentTest, "DFSim.Factory.Content", DFSIM_CONTENT_TEST_FLAGS)
@@ -856,6 +857,102 @@ bool FDFSimFactoryContentRunTest::RunTest(const FString& Parameters)
 		// The content is part of the hash: the same commands on other content do not agree
 		FFactorySimulation Twin(5);
 		TestTrue(TEXT("Other content, other hash"), Twin.Hash() != FFactorySimulation(5, MakeCustom()).Hash());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentPacksTest, "DFSim.Factory.ContentPacks", DFSIM_CONTENT_TEST_FLAGS)
+
+bool FDFSimFactoryContentPacksTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests::ContentTests;
+
+	constexpr PackId Mod = 0x1234567890abcdefull;
+	constexpr PackId Other = 0x1234567890abcdf0ull;
+
+	// The base game's ids and a mod's, with the same numbers in both: one item and one kind each
+	const auto Make = [](PackId ModPack, bool bModFirst) {
+		FContent Content;
+		FItemDef BaseOre;
+		BaseOre.Id = 1;
+		BaseOre.StackSize = 5;
+		FItemDef ModOre = BaseOre;
+		ModOre.Pack = ModPack;
+		ModOre.StackSize = 7;
+		const int32 Machine = Content.AddMachine(RelayMachine(1, 1));
+		FStructureDef BaseBelt = KindOf(1, Machine);
+		FStructureDef ModBelt = KindOf(1, Machine);
+		ModBelt.Pack = ModPack;
+		if (bModFirst)
+		{
+			(void)Content.AddItem(ModOre);
+			(void)Content.AddItem(BaseOre);
+			(void)Content.AddKind(ModBelt);
+			(void)Content.AddKind(BaseBelt);
+		}
+		else
+		{
+			(void)Content.AddItem(BaseOre);
+			(void)Content.AddItem(ModOre);
+			(void)Content.AddKind(BaseBelt);
+			(void)Content.AddKind(ModBelt);
+		}
+		return Content;
+	};
+
+	const FContent Both = Make(Mod, false);
+	TestEqual(TEXT("Two packs with the same numbers are a valid table"), Both.Validate(), EContentError::None);
+	TestEqual(TEXT("The base game's belt is the first kind"), Both.FindById(0, 1), 1u);
+	TestEqual(TEXT("The mod's is the second"), Both.FindById(Mod, 1), 2u);
+	TestEqual(TEXT("Without a pack it is the base game's"), Both.FindById(1), 1u);
+	TestEqual(TEXT("Nothing of another pack"), Both.FindById(Other, 1), 0u);
+	TestEqual(TEXT("A number the mod does not have"), Both.FindById(Mod, 2), 0u);
+	TestEqual(TEXT("Items too"), Both.FindItemById(Mod, 1), 2u);
+	TestEqual(TEXT("And the base game's"), Both.FindItemById(1), 1u);
+	TestEqual(TEXT("Two packs"), Both.Packs().Num(), 2);
+	TestEqual(TEXT("The base game first"), Both.Packs()[0], static_cast<PackId>(0));
+	TestEqual(TEXT("Then the mod"), Both.Packs()[1], Mod);
+
+	TestEqual(TEXT("Rows in the wrong order of packs are refused"), Make(Mod, true).Validate(), EContentError::BadItem);
+	{
+		FContent Twice = Make(Mod, false);
+		FItemDef Again;
+		Again.Pack = Mod;
+		Again.Id = 1;
+		(void)Twice.AddItem(Again);
+		TestEqual(TEXT("The same id twice in a pack is refused"), Twice.Validate(), EContentError::BadItem);
+	}
+	TestTrue(TEXT("Another pack id, another hash"), Both.Hash() != Make(Other, false).Hash());
+	TestTrue(TEXT("The pack is in the hash, and not only the number"), Both.Hash() != FContent::MakeBase().Hash());
+
+	// A save names a pack by its position, and loads into the same content only
+	{
+		FFactorySimulation Sim(5, Make(Mod, false));
+		int32 X = 0;
+		int32 Y = 0;
+		TestTrue(TEXT("A bare run"), FindBareRun(Sim, 2, X, Y));
+		TestEqual(TEXT("The base game's belt"), Sim.Apply(PlaceKind(X, Y, 1)), EFactoryResult::Done);
+		TestEqual(TEXT("The mod's belt"), Sim.Apply(PlaceKind(X + 1, Y, 2)), EFactoryResult::Done);
+		StepTicks(Sim, 5);
+		const FSnapshot Snapshot = FSnapshot::Capture(Sim, FFactorySimulation::Version);
+
+		FFactorySimulation Same(77, Make(Mod, false));
+		TestTrue(TEXT("Loads into the same content"), Snapshot.Restore(Same, FFactorySimulation::Version));
+		TestEqual(TEXT("The same state"), Same.Hash(), Sim.Hash());
+		TestEqual(TEXT("The base game's belt is still it"), static_cast<int32>(Same.GetTile(X, Y).Building), 1);
+		TestEqual(TEXT("And the mod's"), static_cast<int32>(Same.GetTile(X + 1, Y).Building), 2);
+
+		FFactorySimulation Changed(77, Make(Other, false));
+		TestTrue(TEXT("Refused by the same numbers under another pack id"), !Snapshot.Restore(Changed, FFactorySimulation::Version));
+
+		// A pack position the content does not have is refused
+		TArray<uint8> Bad = Snapshot.State;
+		const int32 PackByte = FirstSlotAt + KindOffset - 1;
+		Bad[PackByte] = 9;
+		FByteReader Reader(Bad);
+		FFactorySimulation Victim(77, Make(Mod, false));
+		TestFalse(TEXT("Position 9 is no pack"), Victim.Load(Reader));
 	}
 	return true;
 }

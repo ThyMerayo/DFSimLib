@@ -33,10 +33,12 @@ namespace DFSim
 		Count
 	};
 
-	// One kind of item: a row of the table of items. The id is permanent, never reused and never renumbered, and is what saves refer to; the runtime index (the
-	// position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this item one stack of a machine holds.
+	// One kind of item: a row of the table of items. The id (the pack and the number in it) is permanent, never reused and never renumbered, and is what saves
+	// refer to; the runtime index (the position in the table, counting from 1) is what the state and the parameters hold. The size of a stack is the most of this
+	// item one stack of a machine holds.
 	struct FItemDef
 	{
+		PackId Pack = 0;
 		ItemId Id = 0;
 		ItemCount StackSize = 100;
 	};
@@ -99,10 +101,12 @@ namespace DFSim
 		[[nodiscard]] int32 Stacks() const { return static_cast<int32>(InputSlots) + static_cast<int32>(OutputSlots); }
 	};
 
-	// One kind of structure: a row of the table. The id is permanent: never reused and never renumbered, it is what saves refer to, while the runtime index (the
-	// position in the table, counting from 1) is what the state and the commands hold. What the row has is the machine it is, and a placement rule.
+	// One kind of structure: a row of the table. The id (the pack and the number in it) is permanent: never reused and never renumbered, it is what saves refer
+	// to, while the runtime index (the position in the table, counting from 1) is what the state and the commands hold. What the row has is the machine it is,
+	// and a placement rule.
 	struct FStructureDef
 	{
+		PackId Pack = 0;
 		KindId Id = 0;
 
 		// Whether it can only be placed where there is ore
@@ -123,14 +127,16 @@ namespace DFSim
 		BadReference,
 		NoMachine,
 		BadParameter,
-		BadRecipe
+		BadRecipe,
+		TooManyPacks
 	};
 
 	// The content of a game: the table of items, the table of kinds, the table of machines they use and the table of recipes the machines work. It is immutable once made (nothing writes to it after
 	// construction), is handed to the simulation and not kept in a global, so tests can use several, and no pointer into it is ever stored in state. Its hash
 	// goes into the hash of the simulation and into its saves, which refuse to load into different content.
 	//
-	// The rows are sorted by id, and the runtime index of a kind is its position, so every peer with the same content has the same indices. Validate is what the
+	// The rows are sorted by id (pack first, then the number in it), and the runtime index of a kind is its position, so every peer with the same content has
+	// the same indices. Validate is what the
 	// loader of a table runs on it, whatever made it.
 	class DFSIMFACTORY_API FContent
 	{
@@ -155,8 +161,9 @@ namespace DFSim
 		// The row of a runtime index of an item, which must be one
 		[[nodiscard]] const FItemDef& GetItem(uint32 Item) const { return Items[static_cast<int32>(Item) - 1]; }
 
-		// The runtime index of the item with a permanent id, or 0 when there is none
-		[[nodiscard]] uint32 FindItemById(uint32 Id) const;
+		// The runtime index of the item with a permanent id, or 0 when there is none. Without a pack it is the base game's.
+		[[nodiscard]] uint32 FindItemById(PackId Pack, uint32 Id) const;
+		[[nodiscard]] uint32 FindItemById(uint32 Id) const { return FindItemById(0, Id); }
 
 		// How many of an item a stack with a limit holds: the limit, or the stack size of the item when the limit is 0, and never more than that stack size. The
 		// item must exist.
@@ -188,12 +195,17 @@ namespace DFSim
 		[[nodiscard]] ItemIndex BoundItem(const FMachineParams& Machine, int32 Index) const;
 
 		// The runtime index of the row with a permanent id, or 0 when there is none: how a save is mapped into the content it is loaded into
-		[[nodiscard]] uint32 FindById(uint32 Id) const;
+		[[nodiscard]] uint32 FindById(PackId Pack, uint32 Id) const;
+		[[nodiscard]] uint32 FindById(uint32 Id) const { return FindById(0, Id); }
 
-		// Checks everything the simulation relies on: ids of items and kinds are not zero and ascend, stacks hold something, every kind has a machine that
-		// exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are what the simulation can
-		// run: they hold something, the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no
-		// recipe has no output. A table that passes cannot make the simulation read outside an array or loop, or wait for a batch that can never start.
+		// The packs the items and kinds come from, each once, in ascending order, so a pack has a position that is the same in every peer with this content.
+		// Saves name a pack by it.
+		[[nodiscard]] TArray<PackId> Packs() const;
+
+		// Checks everything the simulation relies on: the numbers of items and kinds are not zero and, pack by pack, ascend, there are at most 255 packs, stacks hold something, every kind has a
+		// machine that exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are what the simulation can run: they hold something,
+		// the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no recipe has no output. A table that passes cannot make the
+		// simulation read outside an array or loop, or wait for a batch that can never start.
 		[[nodiscard]] EContentError Validate() const;
 
 		// The hash of every table, field by field in a fixed order

@@ -192,6 +192,16 @@ namespace DFSim
 		{
 			Out.WriteU8(Ore[Cell]);
 		}
+		// A pack is named by its position among the packs of the content, which the content hash fixes, so it takes a byte and not eight
+		const TArray<PackId> Packs = Content.Packs();
+		const auto PackByte = [&Packs](PackId Pack) {
+			int32 Position = 0;
+			while (Position < Packs.Num() && Packs[Position] != Pack)
+			{
+				++Position;
+			}
+			return static_cast<uint8>(Position);
+		};
 		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 		{
 			const FEntityHeader& Header = Entities.Headers[Slot];
@@ -199,6 +209,7 @@ namespace DFSim
 			Out.WriteU32(static_cast<uint32>(Header.Cell));
 			Out.WriteU32(static_cast<uint32>(Header.NextFree));
 			// The permanent id of the kind, not its runtime index, and 0 for a free slot
+			Out.WriteU8(Header.Kind == 0 ? 0 : PackByte(Content.GetDef(Header.Kind).Pack));
 			Out.WriteU16(Header.Kind == 0 ? 0 : Content.GetDef(Header.Kind).Id);
 			Out.WriteU8(Header.Direction);
 			Out.WriteU16(Header.Owner);
@@ -206,6 +217,7 @@ namespace DFSim
 			for (int32 Index = 0; Index < Stride; ++Index)
 			{
 				const FStack& Stack = Entities.Stacks[Slot * Stride + Index];
+				Out.WriteU8(Stack.Item == 0 ? 0 : PackByte(Content.GetItem(Stack.Item).Pack));
 				Out.WriteU16(IdOfItem(Stack.Item));
 				Out.WriteU16(Stack.Count);
 			}
@@ -249,6 +261,7 @@ namespace DFSim
 		{
 			LoadedCells.Add(-1);
 		}
+		const TArray<PackId> Packs = Content.Packs();
 		int32 FreeSlots = 0;
 		for (EntitySlot Slot = 0; Slot < static_cast<EntitySlot>(SlotCount); ++Slot)
 		{
@@ -258,17 +271,27 @@ namespace DFSim
 			Header.Cell = static_cast<GridCell>(In.ReadU32());
 			Header.NextFree = static_cast<EntitySlot>(In.ReadU32());
 			// A saved id is mapped to the runtime index of the content it is loaded into, and one that content does not have is refused
+			const uint8 SavedPack = In.ReadU8();
 			const KindId SavedId = In.ReadU16();
-			Header.Kind = static_cast<KindIndex>(Content.FindById(SavedId));
+			if (SavedPack >= Packs.Num())
+			{
+				return false;
+			}
+			Header.Kind = static_cast<KindIndex>(Content.FindById(Packs[SavedPack], SavedId));
 			Header.Direction = In.ReadU8();
 			Header.Owner = In.ReadU16();
 			// Items are mapped in the same way
 			bool bItemsKnown = true;
 			for (int32 Index = 0; Index < Stride; ++Index)
 			{
+				const uint8 StackPack = In.ReadU8();
 				const ItemId StackId = In.ReadU16();
+				if (StackPack >= Packs.Num())
+				{
+					return false;
+				}
 				FStack& Stack = Loaded.Stacks[Slot * Stride + Index];
-				Stack.Item = static_cast<ItemIndex>(Content.FindItemById(StackId));
+				Stack.Item = static_cast<ItemIndex>(Content.FindItemById(Packs[StackPack], StackId));
 				Stack.Count = In.ReadU16();
 				bItemsKnown = bItemsKnown && (StackId == 0 || Stack.Item != 0);
 			}
