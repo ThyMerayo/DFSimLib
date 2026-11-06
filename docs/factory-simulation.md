@@ -156,7 +156,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 ### Not built yet
 
-- loading mods in a session, and the bake (the editor assets, the pack ids and compiling several packs are [built](content-assets.md));
+- loading mods in a session, and the bake (the editor assets, the pack ids, compiling several packs and a [sample mod](content-assets.md#the-sample-mod) are built);
 - boxes, ports and sockets;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
