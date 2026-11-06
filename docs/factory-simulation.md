@@ -77,9 +77,9 @@ What a kind of structure is comes from the content, `FContent` in `Factory/Facto
 
 ### Items and kinds
 
-- **Table of items.** Each row has a permanent id and a stack size, the most of that item one stack of a machine holds. The base content gives every item the same (100); the field is per item so that it can differ.
-- **Table of kinds.** Each row has a permanent id (never reused or renumbered), whether it can only be placed on ore, and the row of the table of machines it is.
-- **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
+- **Table of items.** Each row has a permanent id (a pack id and a number in the pack) and a stack size, the most of that item one stack of a machine holds. The base content gives every item the same (100); the field is per item so that it can differ.
+- **Table of kinds.** Each row has a permanent id (a pack id and a number in the pack; never reused or renumbered), whether it can only be placed on ore, and the row of the table of machines it is.
+- **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. The table is sorted by (pack, number), so the base game (pack 0) comes first. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
 - **Names for the base content.** `EItem` and `EBuilding` only name the base content's indices for the view, the bot and the tests. The simulation never refers to them.
 
 ### Recipes
@@ -137,7 +137,7 @@ A table that passes cannot make the simulation read outside an array or wait for
 
 - The content has no writer once made, is copied into the simulation and not kept in a global, and no pointer into it is stored in state.
 - Its hash goes into the hash of the simulation and into its saves. Two peers with different content disagree at the first checkpoint, and a save made with other content is refused.
-- A save names each kind and each item by its permanent id and not by its index. `Load` maps it back, refusing an id the content does not have.
+- A save names each kind and each item by its permanent id and not by its index: the position of its pack among the packs of the content (`FContent::Packs`, one byte) and its number (two bytes). `Load` maps it back, refusing a pack position or an id the content does not have.
 
 ### Types
 
@@ -145,7 +145,8 @@ The integers the state and the tables are made of are named for what they hold i
 
 | Alias | Holds |
 |---|---|
-| `ItemId`, `KindId` | permanent ids |
+| `PackId` | the id of a pack of content: 0 for the base game, a random 64-bit number for a mod |
+| `ItemId`, `KindId` | permanent ids: the number in a pack |
 | `ItemIndex`, `KindIndex` | runtime indices, from 1 |
 | `ItemCount` | how many in a stack |
 | `ParamRow` | a row of a component's parameters |
@@ -155,7 +156,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 ### Not built yet
 
-- several packs, mods and the bake (the editor assets and one pack are [built](content-assets.md));
+- loading mods in a session, and the bake (the editor assets, the pack ids and compiling several packs are [built](content-assets.md));
 - boxes, ports and sockets;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
@@ -186,7 +187,7 @@ The hash of the world is the counters, the hash of the content, the terrain, the
 
 ### Save and load
 
-Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and item by its permanent id. One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
+Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and item by its permanent id (pack position and number). One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
 
 `Load` rejects a state that could not have been saved:
 

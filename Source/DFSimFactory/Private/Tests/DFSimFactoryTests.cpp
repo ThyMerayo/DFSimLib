@@ -66,26 +66,28 @@ namespace DFSim::Tests
 	}
 
 	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the hash of the content 8, the head of the free list 4, the number of slots 4; then the
-	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the id of the kind 2, direction, owner 2, the id of
-	// the stacks (the id of the item 2 and how many 2, StackCount of them: the most stacks the base content's machines have), progress
+	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the kind (the pack 1, the id 2), direction, owner 2,
+	// the stacks (the pack 1, the id of the item 2 and how many 2, StackCount of them: the most stacks the base content's machines have), progress. The offsets
+	// below point at an id, with its pack byte just before it.
 	constexpr int32 ContentHashAt = 4 + 8 + 8 + 24;
 	constexpr int32 FreeHeadAt = ContentHashAt + 8;
 	constexpr int32 SlotCountAt = FreeHeadAt + 4;
 	constexpr int32 TerrainAt = SlotCountAt + 4;
 	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
 	constexpr int32 StackCount = 8;
-	constexpr int32 SlotSize = 4 + 4 + 4 + 2 + 1 + 2 + StackCount * 4 + 1;
+	constexpr int32 StackBytes = 1 + 2 + 2;
+	constexpr int32 SlotSize = 4 + 4 + 4 + 1 + 2 + 1 + 2 + StackCount * StackBytes + 1;
 	constexpr int32 CellAt = 4;
 	constexpr int32 NextFreeAt = 8;
-	constexpr int32 KindAt = 12;
-	constexpr int32 DirectionAt = 14;
-	constexpr int32 OwnerAt = 15;
-	constexpr int32 StacksAt = 17;
-	constexpr int32 ProgressAt = StacksAt + StackCount * 4;
+	constexpr int32 KindAt = 13;
+	constexpr int32 DirectionAt = 15;
+	constexpr int32 OwnerAt = 16;
+	constexpr int32 StacksAt = 19;
+	constexpr int32 ProgressAt = StacksAt - 1 + StackCount * StackBytes;
 
 	// The first stack of a belt or a furnace takes items in; a furnace's second holds what it makes
 	constexpr int32 FirstStackAt = StacksAt;
-	constexpr int32 SecondStackAt = StacksAt + 4;
+	constexpr int32 SecondStackAt = StacksAt + StackBytes;
 
 	// What the base content says of the furnace and the chest: what the tests of limits compare with
 	FMachineParams FurnaceMachine()
@@ -486,10 +488,10 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		// What leaves a stack leaves it empty, so a chest may have an empty stack before a full one
 		TArray<uint8> Fine = EmptyWriter.Bytes;
 		const int32 At = AppendSlot(Fine, ChestKind, BareTile);
-		Fine[At + StacksAt + 8] = static_cast<uint8>(EItem::Ore);
-		Fine[At + StacksAt + 10] = static_cast<uint8>(OreStackSize());
-		Fine[At + StacksAt + 12] = static_cast<uint8>(EItem::Plate);
-		Fine[At + StacksAt + 14] = 3;
+		Fine[At + StacksAt + 2 * StackBytes] = static_cast<uint8>(EItem::Ore);
+		Fine[At + StacksAt + 2 * StackBytes + 2] = static_cast<uint8>(OreStackSize());
+		Fine[At + StacksAt + 3 * StackBytes] = static_cast<uint8>(EItem::Plate);
+		Fine[At + StacksAt + 3 * StackBytes + 2] = 3;
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A chest with stacks after an empty one"), Victim.Load(Reader));
@@ -758,9 +760,9 @@ bool FDFSimFactoryFlowTest::RunTest(const FString& Parameters)
 		const uint32 Max = OreStackSize();
 		for (int32 Stack = 0; Stack < StackCount; ++Stack)
 		{
-			Bytes[ChestAt + Stack * 4] = static_cast<uint8>(EItem::Ore);
-			Bytes[ChestAt + Stack * 4 + 2] = static_cast<uint8>(Max);
-			Bytes[ChestAt + Stack * 4 + 3] = static_cast<uint8>(Max >> 8);
+			Bytes[ChestAt + Stack * StackBytes] = static_cast<uint8>(EItem::Ore);
+			Bytes[ChestAt + Stack * StackBytes + 2] = static_cast<uint8>(Max);
+			Bytes[ChestAt + Stack * StackBytes + 3] = static_cast<uint8>(Max >> 8);
 		}
 		FByteReader Reader(Bytes);
 		TestTrue(TEXT("A full chest loads"), Sim.Load(Reader));

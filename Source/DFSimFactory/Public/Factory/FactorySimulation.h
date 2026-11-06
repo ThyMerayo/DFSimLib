@@ -134,7 +134,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 9;
+		static constexpr uint32 Version = 10;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;

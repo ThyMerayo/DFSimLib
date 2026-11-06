@@ -114,11 +114,20 @@ namespace DFSim
 		return Content;
 	}
 
-	uint32 FContent::FindItemById(uint32 Id) const
+	namespace
+	{
+		// Whether an id comes after another: by pack, and then by the number in the pack
+		bool IsAfter(PackId Pack, uint32 Id, PackId Previous, uint32 PreviousId)
+		{
+			return Pack > Previous || (Pack == Previous && Id > PreviousId);
+		}
+	} // namespace
+
+	uint32 FContent::FindItemById(PackId Pack, uint32 Id) const
 	{
 		for (int32 Index = 0; Index < Items.Num(); ++Index)
 		{
-			if (Items[Index].Id == Id)
+			if (Items[Index].Pack == Pack && Items[Index].Id == Id)
 			{
 				return static_cast<uint32>(Index) + 1;
 			}
@@ -146,16 +155,47 @@ namespace DFSim
 		return Index < Machine.InputSlots ? Recipe->Inputs[Index].Item : Recipe->Outputs[Index - Machine.InputSlots].Item;
 	}
 
-	uint32 FContent::FindById(uint32 Id) const
+	uint32 FContent::FindById(PackId Pack, uint32 Id) const
 	{
 		for (int32 Index = 0; Index < Defs.Num(); ++Index)
 		{
-			if (Defs[Index].Id == Id)
+			if (Defs[Index].Pack == Pack && Defs[Index].Id == Id)
 			{
 				return static_cast<uint32>(Index) + 1;
 			}
 		}
 		return 0;
+	}
+
+	TArray<PackId> FContent::Packs() const
+	{
+		// Written with the plainest of the array's functions, since the simulation also builds outside the engine
+		TArray<PackId> Out;
+		const auto Include = [&Out](PackId Pack) {
+			for (int32 Index = 0; Index < Out.Num(); ++Index)
+			{
+				if (Out[Index] == Pack)
+				{
+					return;
+				}
+			}
+			(void)Out.Add(Pack);
+			for (int32 Index = Out.Num() - 1; Index > 0 && Out[Index] < Out[Index - 1]; --Index)
+			{
+				const PackId Moved = Out[Index];
+				Out[Index] = Out[Index - 1];
+				Out[Index - 1] = Moved;
+			}
+		};
+		for (int32 Index = 0; Index < Items.Num(); ++Index)
+		{
+			Include(Items[Index].Pack);
+		}
+		for (int32 Index = 0; Index < Defs.Num(); ++Index)
+		{
+			Include(Defs[Index].Pack);
+		}
+		return Out;
 	}
 
 	EContentError FContent::Validate() const
@@ -169,13 +209,18 @@ namespace DFSim
 		{
 			return EContentError::BadItem;
 		}
+		// A save names a pack by one byte
+		if (Packs().Num() > 255)
+		{
+			return EContentError::TooManyPacks;
+		}
 		for (int32 Index = 0; Index < Items.Num(); ++Index)
 		{
 			if (Items[Index].Id == 0 || Items[Index].StackSize == 0)
 			{
 				return EContentError::BadItem;
 			}
-			if (Index > 0 && Items[Index].Id <= Items[Index - 1].Id)
+			if (Index > 0 && !IsAfter(Items[Index].Pack, Items[Index].Id, Items[Index - 1].Pack, Items[Index - 1].Id))
 			{
 				return EContentError::BadItem;
 			}
@@ -187,7 +232,7 @@ namespace DFSim
 			{
 				return EContentError::BadId;
 			}
-			if (Index > 0 && Def.Id <= Defs[Index - 1].Id)
+			if (Index > 0 && !IsAfter(Def.Pack, Def.Id, Defs[Index - 1].Pack, Defs[Index - 1].Id))
 			{
 				return EContentError::IdsNotAscending;
 			}
@@ -257,6 +302,7 @@ namespace DFSim
 		Hasher.AddU32(static_cast<uint32>(Items.Num()));
 		for (int32 Index = 0; Index < Items.Num(); ++Index)
 		{
+			Hasher.AddU64(Items[Index].Pack);
 			Hasher.AddU16(Items[Index].Id);
 			Hasher.AddU16(Items[Index].StackSize);
 		}
@@ -264,6 +310,7 @@ namespace DFSim
 		for (int32 Index = 0; Index < Defs.Num(); ++Index)
 		{
 			const FStructureDef& Def = Defs[Index];
+			Hasher.AddU64(Def.Pack);
 			Hasher.AddU16(Def.Id);
 			Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
 			Hasher.AddI32(Def.Machine);
