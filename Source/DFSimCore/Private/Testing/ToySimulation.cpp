@@ -4,6 +4,12 @@
 
 namespace DFSim
 {
+	void FToySimulation::GetContentPacks(TArray<uint64>& Out) const
+	{
+		// The toy simulation has no content of its own
+		(void)Out;
+	}
+
 	void FToySimulation::Step(const FCommand* Commands, int32 Count)
 	{
 		TArray<FCommand> Simulated;

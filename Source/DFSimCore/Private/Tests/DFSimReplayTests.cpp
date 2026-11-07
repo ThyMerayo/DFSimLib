@@ -66,11 +66,12 @@ bool FDFSimReplayGoldenTest::RunTest(const FString& Parameters)
 
 	const TArray<uint8> Bytes = DFSim::Tests::Serialize(Replay);
 	TestEqual(TEXT("Command count"), Replay.Commands.Num(), 2978);
-	TestEqual(TEXT("Serialized size"), Bytes.Num(), 71540);
-	TestTrue(TEXT("Serialized bytes hash"), DFSim::Tests::HashBytes(Bytes) == 0xe40ac056dbf04fcfULL);
+	TestEqual(TEXT("Serialized size"), Bytes.Num(), 71544);
+	TestTrue(TEXT("Serialized bytes hash"), DFSim::Tests::HashBytes(Bytes) == 0xf0177667a935c73cULL);
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimReplayPacksTest, "DFSim.Core.Replay.Packs", DFSIM_REPLAY_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimReplayRoundTripTest, "DFSim.Core.Replay.RoundTrip", DFSIM_REPLAY_TEST_FLAGS)
 
 bool FDFSimReplayRoundTripTest::RunTest(const FString& Parameters)
@@ -186,3 +187,29 @@ bool FDFSimReplayDetectsDivergenceTest::RunTest(const FString& Parameters)
 }
 
 #endif
+
+bool FDFSimReplayPacksTest::RunTest(const FString& Parameters)
+{
+	DFSim::FReplay Replay = DFSim::RecordRandomReplay(5, 300, 50, 2);
+	TestEqual(TEXT("A game with no mods lists none"), Replay.ContentPacks.Num(), 0);
+	Replay.ContentPacks = { 7, 0x8000000000000001ull };
+	const TArray<uint8> Bytes = DFSim::Tests::Serialize(Replay);
+	DFSim::FReplay Loaded;
+	TestTrue(TEXT("Reads back"), DFSim::Tests::Deserialize(Bytes, Loaded));
+	TestTrue(TEXT("With its packs"), Loaded.ContentPacks == Replay.ContentPacks);
+	TestTrue(TEXT("And the rest of the game"), Loaded.Checksums == Replay.Checksums && Loaded.Commands.Num() == Replay.Commands.Num());
+
+	for (const TArray<uint64>& Bad : { TArray<uint64>{ 0 }, TArray<uint64>{ 9, 5 }, TArray<uint64>{ 5, 5 } })
+	{
+		DFSim::FReplay Other = Replay;
+		Other.ContentPacks = Bad;
+		DFSim::FReplay Out;
+		TestFalse(TEXT("Pack id 0, descending packs and a pack twice are refused"), DFSim::Tests::Deserialize(DFSim::Tests::Serialize(Other), Out));
+	}
+	TArray<uint8> Huge = Bytes;
+	Huge[28] = 0xff;
+	Huge[29] = 0xff;
+	DFSim::FReplay Out;
+	TestFalse(TEXT("A count the bytes cannot hold is refused"), DFSim::Tests::Deserialize(Huge, Out));
+	return true;
+}

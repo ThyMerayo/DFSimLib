@@ -33,5 +33,9 @@ namespace DFSim
 		// Replaces the state with one written by Save, starting at the reader's position. Returns false, leaving the
 		// simulation as it was, when the bytes are truncated or make no sense; it never trusts what it reads.
 		[[nodiscard]] virtual bool Load(FByteReader& In) = 0;
+
+		// Appends the pack ids of the mods the simulation's content comes from (the base game is not listed), in ascending order, which is what a snapshot and a
+		// replay record so that a loader can find the content before it makes a simulation. A simulation with no content of its own adds none.
+		virtual void GetContentPacks(TArray<uint64>& Out) const = 0;
 	};
 } // namespace DFSim

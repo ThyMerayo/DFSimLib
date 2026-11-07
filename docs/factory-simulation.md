@@ -137,7 +137,7 @@ A table that passes cannot make the simulation read outside an array or wait for
 
 - The content has no writer once made, is copied into the simulation and not kept in a global, and no pointer into it is stored in state.
 - Its hash goes into the hash of the simulation and into its saves. Two peers with different content disagree at the first checkpoint, and a save made with other content is refused.
-- A save names each kind and each item by its permanent id and not by its index: the position of its pack among the packs of the content (`FContent::Packs`, one byte) and its number (two bytes). `Load` maps it back, refusing a pack position or an id the content does not have.
+- A save lists the mods it was made with (see [Saves and replays](content-assets.md#saves-and-replays)) and names each kind and each item by its permanent id and not by its index: the position of its pack among the packs of the content (`FContent::Packs`, one byte) and its number (two bytes). `Load` maps it back, refusing a pack position or an id the content does not have.
 
 ### Types
 
@@ -156,7 +156,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 ### Not built yet
 
-- the pack list in saves and replays, and the bake (the editor assets, the pack ids, compiling several packs, a [sample mod](content-assets.md#the-sample-mod) and [loading mods in a session](content-assets.md#mods-in-a-session) are built);
+- the bake (the editor assets, the pack ids, compiling several packs, a [sample mod](content-assets.md#the-sample-mod) and [loading mods in a session](content-assets.md#mods-in-a-session) are built);
 - boxes, ports and sockets;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;

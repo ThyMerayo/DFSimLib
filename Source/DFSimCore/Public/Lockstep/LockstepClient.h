@@ -90,6 +90,7 @@ namespace DFSim
 			, Clock(InConfig.TickRate, InConfig.MaxCatchUp)
 			, NextIssue(InConfig.InputDelay)
 		{
+			Recorder.SetContentPacks(Sim);
 		}
 
 		// The simulation must already be restored to Start.Tick
@@ -103,6 +104,7 @@ namespace DFSim
 			, NextIssue(Start.NextIssue)
 			, bRecording(false)
 		{
+			Recorder.SetContentPacks(Sim);
 		}
 
 		// A command the local player issued; it is sent with the next input message and runs InputDelay ticks later.

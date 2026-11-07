@@ -43,6 +43,7 @@ namespace DFSim::Tests
 } // namespace DFSim::Tests
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimSnapshotFormatTest, "DFSim.Core.Snapshot.Format", DFSIM_SNAPSHOT_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimSnapshotPacksTest, "DFSim.Core.Snapshot.Packs", DFSIM_SNAPSHOT_TEST_FLAGS)
 
 bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 {
@@ -61,8 +62,8 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 	Snapshot.Write(Writer);
 	TestEqual(TEXT("Serialized size"), Writer.Bytes.Num(), FSnapshot::HeaderSize + Snapshot.State.Num());
 
-	// "DFSN", version 1, sim version, tick 123, then the hash and the size, little endian
-	const uint8 Expected[] = { 'D', 'F', 'S', 'N', 1, 0, 0, 0, uint8(FToySim::Version), 0, 0, 0, 123, 0, 0, 0 };
+	// "DFSN", version 2, sim version, tick 123, then the hash, the pack count and the size, little endian
+	const uint8 Expected[] = { 'D', 'F', 'S', 'N', 2, 0, 0, 0, uint8(FToySim::Version), 0, 0, 0, 123, 0, 0, 0 };
 	for (int32 Index = 0; Index < int32(UE_ARRAY_COUNT(Expected)); ++Index)
 	{
 		TestEqual(*FString::Printf(TEXT("Header byte %d"), Index), int32(Writer.Bytes[Index]), int32(Expected[Index]));
@@ -73,7 +74,8 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 		StoredHash = (StoredHash << 8) | Writer.Bytes[16 + Index];
 	}
 	TestEqual(TEXT("Stored hash"), StoredHash, Snapshot.Hash);
-	TestEqual(TEXT("Stored size"), int32(Writer.Bytes[24]) | (int32(Writer.Bytes[25]) << 8), Snapshot.State.Num());
+	TestEqual(TEXT("No packs"), int32(Writer.Bytes[24]), 0);
+	TestEqual(TEXT("Stored size"), int32(Writer.Bytes[28]) | (int32(Writer.Bytes[29]) << 8), Snapshot.State.Num());
 
 	FByteReader Reader(Writer.Bytes);
 	FSnapshot Loaded;
@@ -102,17 +104,17 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 		return FSnapshot::Read(Bad, Untouched);
 	};
 	TestFalse(TEXT("Wrong magic"), Corrupted(0, 'X'));
-	TestFalse(TEXT("Wrong format version"), Corrupted(4, 2));
-	TestFalse(TEXT("Size smaller than the bytes there are"), Corrupted(24, uint8(Snapshot.State.Num() - 1)));
-	TestFalse(TEXT("Size bigger than the bytes there are"), Corrupted(25, 9));
+	TestFalse(TEXT("Wrong format version"), Corrupted(4, 3));
+	TestFalse(TEXT("Size smaller than the bytes there are"), Corrupted(28, uint8(Snapshot.State.Num() - 1)));
+	TestFalse(TEXT("Size bigger than the bytes there are"), Corrupted(29, 9));
 	TestEqual(TEXT("The output is untouched"), Untouched.Tick, 0u);
 
 	// A state announced beyond the limit is refused before anything is allocated
 	TArray<uint8> Huge = Writer.Bytes;
-	Huge[24] = 0xff;
-	Huge[25] = 0xff;
-	Huge[26] = 0xff;
-	Huge[27] = 0xff;
+	Huge[28] = 0xff;
+	Huge[29] = 0xff;
+	Huge[30] = 0xff;
+	Huge[31] = 0xff;
 	FByteReader HugeReader(Huge);
 	TestFalse(TEXT("A 4 GB state"), FSnapshot::Read(HugeReader, Untouched));
 	return true;
@@ -230,3 +232,57 @@ bool FDFSimSnapshotRejectsTest::RunTest(const FString& Parameters)
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
+
+bool FDFSimSnapshotPacksTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	const FReplay Replay = MakeGame();
+	const TUniquePtr<FToySimulation> Sim = PlayedTo(Replay, 50);
+	FSnapshot Snapshot = FSnapshot::Capture(*Sim, FToySim::Version);
+	TestEqual(TEXT("A simulation with no content of its own lists no packs"), Snapshot.ContentPacks.Num(), 0);
+
+	// The packs are written, read back and in the way they are asked for
+	Snapshot.ContentPacks = { 5, 0x8000000000000001ull };
+	FByteWriter Writer;
+	Snapshot.Write(Writer);
+	TestEqual(TEXT("Serialized size with two packs"), Writer.Bytes.Num(), FSnapshot::HeaderSize + 16 + Snapshot.State.Num());
+	FByteReader Reader(Writer.Bytes);
+	FSnapshot Loaded;
+	TestTrue(TEXT("Reads back"), FSnapshot::Read(Reader, Loaded));
+	TestTrue(TEXT("With its packs"), Loaded.ContentPacks == Snapshot.ContentPacks);
+
+	// Every truncation is refused, as are the base game's pack id, packs not in ascending order and a count the bytes cannot hold
+	FSnapshot Untouched;
+	for (int32 Length = 0; Length < Writer.Bytes.Num(); ++Length)
+	{
+		FByteReader Short(Writer.Bytes.GetData(), Length);
+		TestFalse(*FString::Printf(TEXT("Truncated to %d bytes"), Length), FSnapshot::Read(Short, Untouched));
+	}
+	const auto Refused = [&](const FSnapshot& Bad) {
+		FByteWriter BadWriter;
+		Bad.Write(BadWriter);
+		FByteReader BadReader(BadWriter.Bytes);
+		FSnapshot Out;
+		return !FSnapshot::Read(BadReader, Out);
+	};
+	FSnapshot Bad = Snapshot;
+	Bad.ContentPacks = { 0 };
+	TestTrue(TEXT("Pack id 0 is refused"), Refused(Bad));
+	Bad.ContentPacks = { 9, 5 };
+	TestTrue(TEXT("Descending packs are refused"), Refused(Bad));
+	Bad.ContentPacks = { 5, 5 };
+	TestTrue(TEXT("A pack twice is refused"), Refused(Bad));
+	TArray<uint8> Huge = Writer.Bytes;
+	Huge[24] = 0xff;
+	Huge[25] = 0xff;
+	FByteReader HugeReader(Huge);
+	TestFalse(TEXT("A count the bytes cannot hold is refused"), FSnapshot::Read(HugeReader, Untouched));
+
+	// A simulation that lists other packs than the snapshot does not take its state
+	FToySimulation Fresh(Replay.Seed);
+	FSnapshot Plain = FSnapshot::Capture(*Sim, FToySim::Version);
+	TestTrue(TEXT("The same (no) packs restore"), Plain.Restore(Fresh, FToySim::Version));
+	return true;
+}

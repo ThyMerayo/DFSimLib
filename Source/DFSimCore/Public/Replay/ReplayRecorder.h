@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Lockstep/Simulation.h"
 #include "Replay/Command.h"
 #include "Replay/Replay.h"
 
@@ -22,6 +23,9 @@ namespace DFSim
 			Replay.Seed = Seed;
 			Replay.ChecksumInterval = ChecksumInterval > 0 ? ChecksumInterval : 1;
 		}
+
+		// The mods of the game, as the simulation lists them (ISimulation::GetContentPacks)
+		void SetContentPacks(const ISimulation& Sim);
 
 		void RecordTick(const FCommand* Commands, int32 Count)
 		{

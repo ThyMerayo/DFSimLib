@@ -1,7 +1,7 @@
 record seed=1 ticks=20000 interval=1000 players=4
 commands 29947
-bytes 718924
-filehash 22a8c9e01df04f0f
+bytes 718928
+filehash 44d5cfd5705f3dbc
 checksum 0 525b4deec7012f81
 checksum 1 3ef7172b349f4bef
 checksum 2 6ce774019f976b96
@@ -24,8 +24,8 @@ checksum 18 a7a624c6e23fb456
 checksum 19 da9cbe276e4a7f34
 record seed=90210 ticks=50000 interval=2500 players=8
 commands 75192
-bytes 1804804
-filehash 51a54ba06ac498ba
+bytes 1804808
+filehash 0de9739055cf5a95
 checksum 0 0b38eac45118b784
 checksum 1 d058fc69266de464
 checksum 2 45dd326f893d2332
@@ -48,8 +48,8 @@ checksum 18 5374561286edf97c
 checksum 19 a795cad8625dfe24
 record seed=18446744073709551615 ticks=7777 interval=7 players=1
 commands 11735
-bytes 290564
-filehash 8a289235c17206cb
+bytes 290568
+filehash 1349652c2e7cd97c
 checksum 0 ba5ba765c2c6895e
 checksum 1 6b0b5f4625e69be6
 checksum 2 2bf29a271c53c876
@@ -1163,8 +1163,8 @@ checksum 1109 cb68786af013b639
 checksum 1110 b080d946b351a7cf
 lockstep seed=3 ticks=20000 interval=1000 players=4 delay=3
 commands 119893
-bytes 2877628
-filehash 4fd6b5410558ddca
+bytes 2877632
+filehash 02782ed9819f6b3d
 wire 2959234 f6f33c1a16a93c71
 checksum 0 1c5561d74a43aec7
 checksum 1 0a8095f5ba6794f3
@@ -1189,8 +1189,8 @@ checksum 19 61cdeba758c5a6df
 clients agree
 lockstep seed=77 ticks=30000 interval=500 players=8 delay=0
 commands 359647
-bytes 8632044
-filehash 92a105f967830cbe
+bytes 8632048
+filehash db558467d590dfb1
 wire 8881326 204a7291233256bb
 checksum 0 988677416455b806
 checksum 1 4271ad78732323a4
@@ -1255,8 +1255,8 @@ checksum 59 0a5f1dda9b78c725
 clients agree
 lockstep seed=18446744073709551615 ticks=5000 interval=10 players=2 delay=9
 commands 14956
-bytes 362980
-filehash da3881fa452a6d31
+bytes 362984
+filehash 7d39d819ba9d6036
 wire 385028 ea87577b6c2ef282
 checksum 0 e2f23f9c94db9eca
 checksum 1 1331d9d8ea021930
@@ -1761,8 +1761,8 @@ checksum 499 585a1c2aeec4e350
 clients agree
 lockstep seed=5 ticks=20000 interval=500 players=4 delay=3
 commands 119818
-bytes 2875988
-filehash a00f7cb863564939
+bytes 2875992
+filehash 75a325d7bd1a7572
 wire 2959164 588ceb58faa0f351
 checksum 0 61aae86cec15be47
 checksum 1 aa35bd6b367846f1
@@ -1810,8 +1810,8 @@ desync tick=8000 lastgood=7500 suspects=2
 desync found
 lockstep seed=21 ticks=6000 interval=25 players=8 delay=1
 commands 71783
-bytes 1724748
-filehash 29b23ae4dc11482c
+bytes 1724752
+filehash 5f8b4220f849a003
 wire 1802734 2d38593b5590b84c
 checksum 0 d6b6e1d19998ac0d
 checksum 1 fc93a688876855eb
@@ -2059,8 +2059,8 @@ desync tick=25 lastgood=0 suspects=0
 desync found
 lockstep seed=34 ticks=6000 interval=25 players=2 delay=4
 commands 17935
-bytes 432396
-filehash 38763c41a3c44610
+bytes 432400
+filehash 83ec38d601027aef
 wire 450430 780338e4838086c0
 checksum 0 e553450d91c1d635
 checksum 1 b4b82cff9f636681
@@ -2307,8 +2307,8 @@ detecting 2 match 1
 desync tick=3025 lastgood=3000 suspects=
 desync found
 snapshot seed=1 ticks=20000 interval=1000 players=4 at=7500
-bytes 308
-filehash 9610e711a777dd8d
+bytes 312
+filehash 8578eb7d5ca42ae6
 statehash 89e2905046867933
 checksum 7 263810038e0abbc6
 checksum 8 3faf7a2e3644e7a0
@@ -2325,8 +2325,8 @@ checksum 18 a7a624c6e23fb456
 checksum 19 da9cbe276e4a7f34
 restore ok
 snapshot seed=90210 ticks=50000 interval=2500 players=8 at=25000
-bytes 308
-filehash 9a6a9eaa1b331a3a
+bytes 312
+filehash 049b82c146d1658d
 statehash 4fda386d47b7bbda
 checksum 10 2ad009718556530f
 checksum 11 544b2b8ce7696487
@@ -2340,8 +2340,8 @@ checksum 18 5374561286edf97c
 checksum 19 a795cad8625dfe24
 restore ok
 snapshot seed=18446744073709551615 ticks=7777 interval=7 players=1 at=5000
-bytes 308
-filehash 3f4cd900dc7f8347
+bytes 312
+filehash 2ac58afdc7b54d70
 statehash 66b4dfd4935666ea
 checksum 714 d1141d5b61e4ac97
 checksum 715 8f1c13450160c539
@@ -2742,8 +2742,8 @@ checksum 1109 cb68786af013b639
 checksum 1110 b080d946b351a7cf
 restore ok
 snapshot seed=4 ticks=3000 interval=100 players=3 at=0
-bytes 308
-filehash 3124d2dccb11969e
+bytes 312
+filehash 1ac9f3f4b5119fd1
 statehash adaf812618abdc32
 checksum 0 54c8b8659c744b1a
 checksum 1 765204e5297eccbe
@@ -2778,8 +2778,8 @@ checksum 29 a24fba08fdaed00a
 restore ok
 factory seed=1 ticks=20000 interval=1000 players=4 at=7500
 commands 29947
-filehash e10f36e3a05e4e8b
-snapshot bytes 31084 filehash 41a27e096429f63d statehash 413158a8093cbae6
+filehash 76783d094468a04c
+snapshot bytes 31088 filehash e1702ecdab61f262 statehash 413158a8093cbae6
 checksum 0 a961de0ca49b3ee5
 checksum 1 c24421dbc33da17d
 checksum 2 51c667d47a72cd79
@@ -2804,8 +2804,8 @@ world buildings 521 placed 3828 removed 3307 refused 22812 mined 1057 delivered 
 restore ok
 factory seed=90210 ticks=30000 interval=500 players=8 at=12345
 commands 45188
-filehash 7d172b113024285a
-snapshot bytes 33090 filehash a0567cc7d898fa10 statehash 44f3f8891b85d2f3
+filehash ebb6e5dea25b71b1
+snapshot bytes 33094 filehash eb674eb78888de3f statehash 44f3f8891b85d2f3
 checksum 0 05a84b0b916a8550
 checksum 1 506ad26a2cb3f2c7
 checksum 2 16a370a3099aa7e2
@@ -2870,8 +2870,8 @@ world buildings 528 placed 5657 removed 5129 refused 34402 mined 2345 delivered 
 restore ok
 factory seed=18446744073709551615 ticks=7777 interval=7 players=1 at=5000
 commands 11735
-filehash 4a5499206ccc43fc
-snapshot bytes 32323 filehash e7ac8ea56413ecdc statehash 7dfd97f1075c777e
+filehash 73996e90d7208807
+snapshot bytes 32327 filehash 0ba9255022aab7bd statehash 7dfd97f1075c777e
 checksum 0 624a7c4163c5fddb
 checksum 1 98698425eeec8ae3
 checksum 2 3a8a553283839ff3

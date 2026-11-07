@@ -225,6 +225,18 @@ namespace DFSim
 		}
 	}
 
+	void FFactorySimulation::GetContentPacks(TArray<uint64>& Out) const
+	{
+		const TArray<PackId> Packs = Content.Packs();
+		for (int32 Index = 0; Index < Packs.Num(); ++Index)
+		{
+			if (Packs[Index] != 0)
+			{
+				Out.Add(Packs[Index]);
+			}
+		}
+	}
+
 	bool FFactorySimulation::Load(FByteReader& In)
 	{
 		const uint32 LoadedTick = In.ReadU32();

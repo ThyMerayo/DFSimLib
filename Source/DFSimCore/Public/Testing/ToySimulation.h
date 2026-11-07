@@ -23,6 +23,7 @@ namespace DFSim
 		[[nodiscard]] uint32 GetTick() const override { return Toy.Tick; }
 		void Save(FByteWriter& Out) const override { Toy.Save(Out); }
 		[[nodiscard]] bool Load(FByteReader& In) override { return Toy.Load(In); }
+		void GetContentPacks(TArray<uint64>& Out) const override;
 
 		FToySim Toy;
 		uint32 FaultTick = NoFault;

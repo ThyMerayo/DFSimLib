@@ -27,7 +27,7 @@ Automation tests live in each module's `Private/Tests`, `DFSimCore` under the `D
 
 ### Replays
 
-A replay (`Replay/Replay.h`) is the seed, the commands of every tick and a state checksum every N ticks, in an explicit little-endian, versioned byte format.
+A replay (`Replay/Replay.h`) is the seed, the pack ids of the mods the game was recorded with (none for the base game), the commands of every tick and a state checksum every N ticks, in an explicit little-endian, versioned byte format (version 2: version 1 had no pack list, and is refused).
 
 - `RunReplay` feeds it to any simulation that provides `Step(const FCommand*, int32)` and `Hash()`.
 - `Testing/ToySim.h` is a placeholder simulation that exercises the same machinery until the real one exists. Changing its rules changes every golden checksum.

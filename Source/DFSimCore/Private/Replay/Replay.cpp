@@ -13,6 +13,12 @@ namespace DFSim
 		Out.WriteU32(TickCount);
 		Out.WriteU32(ChecksumInterval);
 
+		Out.WriteU32(static_cast<uint32>(ContentPacks.Num()));
+		for (int32 Index = 0; Index < ContentPacks.Num(); ++Index)
+		{
+			Out.WriteU64(ContentPacks[Index]);
+		}
+
 		Out.WriteU32(static_cast<uint32>(Commands.Num()));
 		for (int32 Index = 0; Index < Commands.Num(); ++Index)
 		{
@@ -40,6 +46,21 @@ namespace DFSim
 		if (In.bFailed || Result.ChecksumInterval == 0)
 		{
 			return false;
+		}
+
+		const uint32 PackCount = In.ReadU32();
+		if (In.bFailed || PackCount > MaxContentPacks || static_cast<uint64>(PackCount) * 8 > static_cast<uint64>(In.Remaining()))
+		{
+			return false;
+		}
+		for (uint32 Index = 0; Index < PackCount; ++Index)
+		{
+			const uint64 PackId = In.ReadU64();
+			if (PackId == 0 || (Index > 0 && PackId <= Result.ContentPacks[static_cast<int32>(Index) - 1]))
+			{
+				return false;
+			}
+			Result.ContentPacks.Add(PackId);
 		}
 
 		// Counts are checked against the bytes left before anything is allocated

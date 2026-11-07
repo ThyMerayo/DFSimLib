@@ -10,6 +10,7 @@ namespace DFSim
 		Result.SimVersion = InSimVersion;
 		Result.Tick = Sim.GetTick();
 		Result.Hash = Sim.Hash();
+		Sim.GetContentPacks(Result.ContentPacks);
 		FByteWriter Writer;
 		Sim.Save(Writer);
 		Result.State = Writer.Bytes;
@@ -21,6 +22,19 @@ namespace DFSim
 		if (SimVersion != ExpectedSimVersion)
 		{
 			return false;
+		}
+		TArray<uint64> SimPacks;
+		Sim.GetContentPacks(SimPacks);
+		if (SimPacks.Num() != ContentPacks.Num())
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < SimPacks.Num(); ++Index)
+		{
+			if (SimPacks[Index] != ContentPacks[Index])
+			{
+				return false;
+			}
 		}
 		FByteReader Reader(State.GetData(), State.Num());
 		if (!Sim.Load(Reader) || Reader.bFailed || Reader.Remaining() != 0)
@@ -37,6 +51,11 @@ namespace DFSim
 		Out.WriteU32(SimVersion);
 		Out.WriteU32(Tick);
 		Out.WriteU64(Hash);
+		Out.WriteU32(static_cast<uint32>(ContentPacks.Num()));
+		for (int32 Index = 0; Index < ContentPacks.Num(); ++Index)
+		{
+			Out.WriteU64(ContentPacks[Index]);
+		}
 		Out.WriteU32(static_cast<uint32>(State.Num()));
 		for (int32 Index = 0; Index < State.Num(); ++Index)
 		{
@@ -54,6 +73,20 @@ namespace DFSim
 		Result.SimVersion = In.ReadU32();
 		Result.Tick = In.ReadU32();
 		Result.Hash = In.ReadU64();
+		const uint32 PackCount = In.ReadU32();
+		if (In.bFailed || PackCount > MaxContentPacks || static_cast<uint64>(PackCount) * 8 + 4 > static_cast<uint64>(In.Remaining()))
+		{
+			return false;
+		}
+		for (uint32 Index = 0; Index < PackCount; ++Index)
+		{
+			const uint64 PackId = In.ReadU64();
+			if (PackId == 0 || (Index > 0 && PackId <= Result.ContentPacks[static_cast<int32>(Index) - 1]))
+			{
+				return false;
+			}
+			Result.ContentPacks.Add(PackId);
+		}
 
 		// The size is checked against the bytes left before anything is allocated
 		const uint32 Size = In.ReadU32();
