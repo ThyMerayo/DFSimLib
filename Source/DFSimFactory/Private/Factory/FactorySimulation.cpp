@@ -494,30 +494,41 @@ namespace DFSim
 		return !Def->bRequiresOre || Terrain[Header.Cell] == 1;
 	}
 
-	EFactoryResult FFactorySimulation::Place(const FCommand& Command)
+	EFactoryResult FFactorySimulation::CheckPlace(int32 X, int32 Y, int32 Kind, int32 Direction) const
 	{
-		if (!InBounds(Command.Args[0], Command.Args[1]))
+		if (!InBounds(X, Y))
 		{
 			return EFactoryResult::OutOfBounds;
 		}
 		// Compared as unsigned so a negative value cannot slip under the upper bound
-		if (!Content.IsKind(static_cast<uint32>(Command.Args[2])))
+		if (!Content.IsKind(static_cast<uint32>(Kind)))
 		{
 			return EFactoryResult::BadBuilding;
 		}
-		if (static_cast<uint32>(Command.Args[3]) >= static_cast<uint32>(EDirection::Count))
+		if (static_cast<uint32>(Direction) >= static_cast<uint32>(EDirection::Count))
 		{
 			return EFactoryResult::BadDirection;
 		}
-		const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
+		const GridCell Cell = IndexOf(X, Y);
 		if (CellEntity[Cell] >= 0)
 		{
 			return EFactoryResult::Occupied;
 		}
-		if (Content.GetDef(static_cast<uint32>(Command.Args[2])).bRequiresOre && Ore[Cell] == 0)
+		if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre && Ore[Cell] == 0)
 		{
 			return EFactoryResult::NeedsOre;
 		}
+		return EFactoryResult::Done;
+	}
+
+	EFactoryResult FFactorySimulation::Place(const FCommand& Command)
+	{
+		const EFactoryResult Checked = CheckPlace(Command.Args[0], Command.Args[1], Command.Args[2], Command.Args[3]);
+		if (Checked != EFactoryResult::Done)
+		{
+			return Checked;
+		}
+		const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
 		const EntitySlot Slot = Allocate();
 		FEntityHeader& Header = Entities.Headers[Slot];
 		Header.Cell = Cell;

@@ -229,6 +229,16 @@ bool FDFSimFactoryRulesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Not a negative one"), Sim.Apply(Place(OreX, OreY, -1, 0)), EFactoryResult::BadBuilding);
 	TestEqual(TEXT("Not facing nowhere"), Sim.Apply(Place(OreX, OreY, Belt, static_cast<int32>(EDirection::Count))), EFactoryResult::BadDirection);
 	TestEqual(TEXT("Not facing a negative way"), Sim.Apply(Place(OreX, OreY, Belt, -1)), EFactoryResult::BadDirection);
+
+	// The check says what placing would say, and changes nothing
+	const uint64 HashBefore = Sim.Hash();
+	TestEqual(TEXT("The check of a free tile is Done"), Sim.CheckPlace(BareX + 1, BareY, Belt, 0), EFactoryResult::Done);
+	TestEqual(TEXT("The check of a taken tile is Occupied"), Sim.CheckPlace(BareX, BareY, Belt, 0), EFactoryResult::Occupied);
+	TestEqual(TEXT("The check of a bad kind"), Sim.CheckPlace(OreX, OreY, 0, 0), EFactoryResult::BadBuilding);
+	TestEqual(TEXT("The check off the map"), Sim.CheckPlace(-1, 0, Belt, 0), EFactoryResult::OutOfBounds);
+	TestEqual(TEXT("The check of a miner off the ore"), Sim.CheckPlace(BareX + 1, BareY, static_cast<int32>(EBuilding::Miner), 0), EFactoryResult::NeedsOre);
+	TestEqual(TEXT("The check leaves the world as it was"), Sim.Hash(), HashBefore);
+	TestEqual(TEXT("And the tile is still free"), Sim.Apply(Place(BareX + 1, BareY, Belt, 0)), EFactoryResult::Done);
 	// Another bare tile, to see the ore rule on its own
 	int32 OtherX = BareX, OtherY = BareY;
 	for (int32 X = 0; X < FFactorySimulation::Width; ++X)

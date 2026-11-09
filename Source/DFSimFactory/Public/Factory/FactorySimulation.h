@@ -161,6 +161,10 @@ namespace DFSim
 		// The structure standing on a cell: an invalid id off the map and where nothing stands
 		[[nodiscard]] FEntityId FindAt(int32 X, int32 Y) const;
 
+		// What a Place command with these arguments would come to now, without placing anything: Done when it would build. Place is this check and then the
+		// building, so a preview that asks here shows what the command will be allowed to do (until another command in the queue changes the answer)
+		[[nodiscard]] EFactoryResult CheckPlace(int32 X, int32 Y, int32 Kind, int32 Direction) const;
+
 		// Whether the structure the id was made for still stands: not taken down since, and its slot not given to another
 		[[nodiscard]] bool IsAlive(FEntityId Id) const
 		{
