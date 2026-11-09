@@ -8,6 +8,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 - [The world and its commands](#the-world-and-its-commands)
 - [How a tick runs](#how-a-tick-runs)
 - [Content](#content)
+- [Units and cells](#units-and-cells)
 - [Entities](#entities)
 - [Hash, save and load](#hash-save-and-load)
 - [Running it](#running-it)
@@ -162,6 +163,17 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
 
+## Units and cells
+
+`FactoryUnits.h` is how the simulation measures space for the world it is growing into ([Requirements](requirements.md#units-and-coordinates)): a grid of 1 m cells in all three axes, a height being a level of 1 m, and every position and size a whole number of cells. Nothing in the running simulation uses it yet (it still has its fixed 32 x 32 grid of `GridCell`s); the chunked world and the box placement build on it.
+
+- **Constants.** `WorldSide` (4096 cells, the proposed side), `MaxLevels` (1000, the build height) and `CellsPerChunk` (16, proposed), with `ChunksPerSide` from them. They are the proposals of the requirements, kept in one place until the open questions are settled.
+- **Types.** `FCell` is a column, a row and a level, each held in 16 bits; `FCellBox` is a corner (the lowest cell of each axis) and a width, a depth and a height in cells, each at least 1; `FChunkRange` is the inclusive range of chunks a box touches.
+- **Rounding down.** `FloorDiv` and `FloorMod` round down for a positive divisor, where C++ rounds toward zero and would put cell -1 in chunk 0. `ChunkOf` and `CellInChunk` are made from them, and every place that needs a floor uses these.
+- **Boxes.** `IsInWorld` (every size at least 1, the corner at or above zero, the far side within the world and the build height), `Contains`, `Overlaps` (an overlap is a shared cell; boxes touching face to face do not overlap) and `ChunksTouched` (at most four for a box up to a chunk wide and deep). They compare integer ranges, so nothing is rounded.
+- **64 bits.** `Footprint`, `Volume` and `DistanceSquared` are worked out in 64 bits.
+- **Tests.** `DFSim.Factory.Units.Floor` (around zero, at the chunk borders, the lowest `int32`, quotient and remainder putting the value back together) and `DFSim.Factory.Units.Box` (the world's edges on every axis, cells in a box, overlaps including touching and standing on top, the chunks touched at the borders, and the 64-bit sizes at their largest).
+
 ## Entities
 
 Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now.
@@ -213,5 +225,6 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 - `Assembler`: an ore and two plates from two belts to a gear in the chest, tick by tick, plates alone making nothing, a gear refused, and a save restored partway.
 - `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
 - `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
+- `Units`: see [Units and cells](#units-and-cells).
 - `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
 - `Save`: play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included.
