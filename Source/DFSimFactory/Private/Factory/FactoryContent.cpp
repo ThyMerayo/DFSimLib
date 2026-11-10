@@ -4,6 +4,99 @@
 
 namespace DFSim
 {
+	namespace
+	{
+		// Whether the ports of a kind are what the simulation can link: few enough, each on the face of the box it points out of, of a type that exists, none twice
+		// and at most one that hands on
+		bool ArePortsFine(const FStructureDef& Def)
+		{
+			if (Def.NumPorts > MaxPorts)
+			{
+				return false;
+			}
+			int32 Outputs = 0;
+			for (int32 Index = 0; Index < Def.NumPorts; ++Index)
+			{
+				const FPortDef& Port = Def.Ports[Index];
+				if (Port.X >= Def.Width || Port.Y >= Def.Depth || Port.Level >= Def.Height || Port.Direction >= static_cast<uint8>(EPortDirection::Count)
+					|| Port.Type >= static_cast<uint8>(EPortType::Count))
+				{
+					return false;
+				}
+				bool bOnFace = false;
+				switch (static_cast<EPortDirection>(Port.Direction))
+				{
+					case EPortDirection::East:
+						bOnFace = Port.X == Def.Width - 1;
+						break;
+					case EPortDirection::North:
+						bOnFace = Port.Y == 0;
+						break;
+					case EPortDirection::West:
+						bOnFace = Port.X == 0;
+						break;
+					case EPortDirection::South:
+						bOnFace = Port.Y == Def.Depth - 1;
+						break;
+					case EPortDirection::Up:
+						bOnFace = Port.Level == Def.Height - 1;
+						break;
+					default:
+						bOnFace = Port.Level == 0;
+						break;
+				}
+				if (!bOnFace)
+				{
+					return false;
+				}
+				Outputs += Port.bOutput ? 1 : 0;
+				for (int32 Other = 0; Other < Index; ++Other)
+				{
+					const FPortDef& Before = Def.Ports[Other];
+					if (Before.X == Port.X && Before.Y == Port.Y && Before.Level == Port.Level && Before.Direction == Port.Direction)
+					{
+						return false;
+					}
+				}
+			}
+			return Outputs <= 1;
+		}
+	} // namespace
+
+	FPlacedPort PlacePort(const FStructureDef& Def, const FPortDef& Port, int32 CornerX, int32 CornerY, uint8 Facing)
+	{
+		const int32 Width = Def.Width;
+		const int32 Depth = Def.Depth;
+		const int32 LocalX = Port.X;
+		const int32 LocalY = Port.Y;
+		int32 X = LocalX;
+		int32 Y = LocalY;
+		// Facing is an EDirection: 0 east, 1 north, 2 west, 3 south
+		switch (Facing)
+		{
+			case 0:
+				break;
+			case 1:
+				X = LocalY;
+				Y = Width - 1 - LocalX;
+				break;
+			case 2:
+				X = Width - 1 - LocalX;
+				Y = Depth - 1 - LocalY;
+				break;
+			default:
+				X = Depth - 1 - LocalY;
+				Y = LocalX;
+				break;
+		}
+		FPlacedPort Placed;
+		Placed.Cell.X = static_cast<int16>(CornerX + X);
+		Placed.Cell.Y = static_cast<int16>(CornerY + Y);
+		Placed.Cell.Level = Port.Level;
+		Placed.Direction = Port.Direction < 4 ? static_cast<uint8>((Port.Direction + Facing) % 4) : Port.Direction;
+		return Placed;
+	}
+
 	FContent FContent::MakeBase()
 	{
 		FContent Content;
@@ -248,6 +341,10 @@ namespace DFSim
 			{
 				return EContentError::BadSize;
 			}
+			if (!ArePortsFine(Def))
+			{
+				return EContentError::BadPort;
+			}
 		}
 		for (int32 Index = 0; Index < Recipes.Num(); ++Index)
 		{
@@ -321,6 +418,17 @@ namespace DFSim
 			Hasher.AddU8(Def.Width);
 			Hasher.AddU8(Def.Depth);
 			Hasher.AddU8(Def.Height);
+			Hasher.AddU8(Def.NumPorts);
+			for (int32 Port = 0; Port < MaxPorts; ++Port)
+			{
+				const FPortDef& Def2 = Def.Ports[Port];
+				Hasher.AddU8(Def2.X);
+				Hasher.AddU8(Def2.Y);
+				Hasher.AddU8(Def2.Level);
+				Hasher.AddU8(Def2.Direction);
+				Hasher.AddU8(Def2.Type);
+				Hasher.AddU8(Def2.bOutput ? 1 : 0);
+			}
 		}
 		Hasher.AddU32(static_cast<uint32>(Recipes.Num()));
 		for (int32 Index = 0; Index < Recipes.Num(); ++Index)

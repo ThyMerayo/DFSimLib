@@ -118,8 +118,9 @@ namespace DFSim
 	// again by its slot and generation (FEntityId); a slot freed by taking a structure down goes on a list of free
 	// slots, the next building to be placed takes the slot most recently freed, and the list is part of the saved state, so every peer gives the same slot
 	// to the same building. Two things are derived and neither saved nor hashed: the chunk index, which says which slot stands on each cell, and for each structure
-	// the slot it faces (its link), worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the map. A structure faces
-	// the cell just past the front edge of its box, in the row or column of its lowest cell, until ports say where it hands on.
+	// the slot it faces (its link), worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the map. A structure hands
+	// on through its output port if its kind has one, and to the cell just past the front edge of its box, in the row or column of its lowest cell, if not;
+	// the structure there takes it unless its kind has input ports and none is on that cell facing back.
 	//
 	// Items are rows of the table of items of the content, and the state holds their runtime index (0: no item); saves name them by their permanent id.
 	//
@@ -140,7 +141,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 11;
+		static constexpr uint32 Version = 12;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -297,7 +298,12 @@ namespace DFSim
 		// The slot of the structure that has a cell at X, Y, or -1 off the map and where nothing stands
 		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y) const;
 
-		// Works out which slot a structure faces: the one on the cell ahead of it, if any
+		// Whether the structure in Target takes items handed over from the cell next to it, X, Y (a cell of its box) by a port facing FromDirection (an EDirection) of
+		// this type: yes when it has no input port, and otherwise only when one of its input ports is on that cell and faces back
+		[[nodiscard]] bool AcceptsFrom(EntitySlot Target, int32 X, int32 Y, uint8 FromDirection, uint8 Type) const;
+
+		// Works out which slot a structure hands on to: through its output port, or past the front of its box when it has none, to the structure on that cell if
+		// it takes items from there
 		void Relink(EntitySlot Slot);
 
 		// Works out again what the structures around a box face, after a structure was placed or taken down on it: any of them may have faced it

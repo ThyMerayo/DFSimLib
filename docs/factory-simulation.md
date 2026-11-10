@@ -10,7 +10,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 - [Content](#content)
 - [Units and cells](#units-and-cells)
 - [The chunk index](#the-chunk-index)
-- [Boxes](#boxes)
+- [Boxes and ports](#boxes-and-ports)
 - [Entities](#entities)
 - [Hash, save and load](#hash-save-and-load)
 - [Running it](#running-it)
@@ -26,7 +26,7 @@ What a structure is and does comes from data, not code: a table of items, a tabl
 
 - **Grid.** `Width` by `Height` cells, addressed by column and row, all integers, so there is nothing to round.
 - **Terrain.** One value per cell: whether there is ore under it. It is laid out from the seed as a few diamond-shaped deposits and never changes.
-- **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace, assembler or chest, with the way it faces and the player who built it. Each fills a box of whole cells (see [Boxes](#boxes)), one cell for every kind of the base content.
+- **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace, assembler or chest, with the way it faces and the player who built it. Each fills a box of whole cells (see [Boxes](#boxes-and-ports)), one cell for every kind of the base content.
 - **Commands.** `EFactoryCommand` has two: `Place` (X, Y, kind, direction; X and Y are the lowest column and row of the structure's box) and `Remove` (X, Y; any cell of the structure takes all of it down). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
 
 A command is refused, leaving the world as it was, when it:
@@ -81,7 +81,7 @@ What a kind of structure is comes from the content, `FContent` in `Factory/Facto
 ### Items and kinds
 
 - **Table of items.** Each row has a permanent id (a pack id and a number in the pack) and a stack size, the most of that item one stack of a machine holds. The base content gives every item the same (100); the field is per item so that it can differ.
-- **Table of kinds.** Each row has a permanent id (a pack id and a number in the pack; never reused or renumbered), whether it can only be placed on ore, the row of the table of machines it is, and its box: how many cells wide, deep and tall it is facing east (see [Boxes](#boxes)).
+- **Table of kinds.** Each row has a permanent id (a pack id and a number in the pack; never reused or renumbered), whether it can only be placed on ore, the row of the table of machines it is, its box: how many cells wide, deep and tall it is facing east, and its ports (see [Boxes and ports](#boxes-and-ports)).
 - **Runtime indices.** An item or kind is held at runtime by its position in the table counting from 1 (0 is none), in 16 bits. The table is sorted by (pack, number), so the base game (pack 0) comes first. That is what the state, the parameters and a `Place` command hold; saves name items and kinds by id.
 - **Names for the base content.** `EItem` and `EBuilding` only name the base content's indices for the view, the bot and the tests. The simulation never refers to them.
 
@@ -133,7 +133,8 @@ There is no other component and no rule about which kinds go together: new struc
 - a recipe takes at least two ticks, makes something, has at most 4 lines on each side, and each line names an item that exists, once, with an amount of at least 1;
 - the recipe of a machine exists, and the machine has exactly as many input and output stacks as the recipe has lines, each able to hold the amount of its line, so that a batch can always start and finish;
 - a machine with no recipe has no output stacks;
-- the box of a kind is at least a cell on each axis and at most `CellsPerChunk` wide and deep and `MaxBoxHeight` tall (`BadSize`).
+- the box of a kind is at least a cell on each axis and at most `CellsPerChunk` wide and deep and `MaxBoxHeight` tall (`BadSize`);
+- every port of a kind is in the box, on the face of it that it points out of, of a type that exists, not a repeat of another, and at most one hands on (`BadPort`).
 
 A table that passes cannot make the simulation read outside an array or wait for ever. The simulation trusts it and does not check again.
 
@@ -161,7 +162,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 ### Not built yet
 
 - the bake (the editor assets, the pack ids, compiling several packs, a [sample mod](content-assets.md#the-sample-mod) and [loading mods in a session](content-assets.md#mods-in-a-session) are built);
-- ports and sockets, and boxes in the assets and bundles of mods (a mod's structures are one cell for now);
+- sockets, and boxes and ports in the assets and bundles of mods (a mod's structures are one cell with no ports for now), ports of other types than items, and more than one output port;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
@@ -179,7 +180,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 
 ## The chunk index
 
-`FChunkIndex` (`FactoryChunks.h`) is where the structures of the larger world are found by place ([Requirements](requirements.md#the-world)). The simulation keeps one, and what stands on a cell, whether a box is free and which structure a click lands on are asked of it (see [Boxes](#boxes)).
+`FChunkIndex` (`FactoryChunks.h`) is where the structures of the larger world are found by place ([Requirements](requirements.md#the-world)). The simulation keeps one, and what stands on a cell, whether a box is free and which structure a click lands on are asked of it (see [Boxes](#boxes-and-ports)).
 
 - **Dense chunks.** A dense array of `ChunksPerSide` x `ChunksPerSide` chunks (256 x 256, each `CellsPerChunk` = 16 cells on a side), each a list of entries: a slot and its whole box (16 bytes), so a query reads the box without looking the structure up. A dense array is simpler and more predictable than a hash table, and 65,536 empty lists are affordable.
 - **Listed once for each chunk it touches.** A box is at most one chunk wide and deep and at most `MaxBoxHeight` (32, proposed) tall, so it touches at most four chunks and is listed in each; `Add` refuses anything bigger, a box not wholly in the world, a negative slot and a slot already listed at that height, and changes nothing when it does.
@@ -189,7 +190,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 - **Derived.** It is neither saved nor hashed: a loaded world indexes its structures again by adding them. What it holds and answers does not depend on the order they were added in, since a chunk's order is by height and slot and a result is by slot.
 - **Tests.** `DFSim.Factory.Chunks.Basic` (the entries of a box across four chunks, placement and lookup at the borders and face to face, each query result once and ascending, everything it refuses, removal) and `DFSim.Factory.Chunks.Random` (3,000 random placements and removals of boxes of every size and height against a plain search of every box for `IsFree`, `Find` and `At`; the same structures added in reverse give the same chunks entry for entry, each chunk in order).
 
-## Boxes
+## Boxes and ports
 
 A structure fills a box of whole cells, and the box is its place ([Structures](requirements.md#structures)).
 
@@ -197,9 +198,10 @@ A structure fills a box of whole cells, and the box is its place ([Structures](r
 - **Rotation is the facing.** A quarter turn (facing north or south) swaps width and depth; the height does not turn. `BoxFor(X, Y, Kind, Direction)` is the box a structure would fill, with its lowest column and row at X, Y, at level 0 (the world is one level so far); `GetBox(Slot)` is the box of a structure that stands.
 - **One box, one place.** The header keeps the corner (`Cell`); the box is worked out from the corner, the kind and the facing. Boxes never overlap: `CheckPlace` asks the chunk index whether the box is free (`Occupied` if not), whether the box lies on the map (`OutOfBounds`, so a box that hangs over the edge is refused though its corner is on the map) and, for a kind that needs ore, whether every cell of it is on ore (`NeedsOre`).
 - **Looking up and taking down.** `FindAt`, `GetTile`, `GetStored`, `Inject` and `Remove` find the structure by any cell of its box. A view that draws tiles shows a larger structure on each of its cells for now.
-- **Links.** A structure hands on to the cell just past the front edge of its box, in the row or column of its lowest cell, whichever cell of another structure's box that is. When a structure is placed or taken down the structures on the ring of cells around its box are linked again, since any of them may have faced it. That one cell of the front is a stand-in until [ports](structure-definitions.md) say where a large structure hands on.
-- **Save and load.** The save format is as before (a slot holds the corner, the kind and the facing). A load refuses a box that overlaps another one, one that leaves the map, and one that needs ore where there is none under part of it; the index is built again from the headers. The simulation version went up (10 to 11), since the hash of the content changed.
-- **Tests.** `DFSim.Factory.Boxes.Content` (the size is hashed, and a size of 0 or over a chunk or the height limit is refused, the largest accepted), `.Place` (the box turning, every cell of it standing for the structure and none around, every overlap refused from every side by every kind, face to face allowed, the edges of the map for a box and a turned box, removal from a far cell, ore under every cell), `.Link` (a belt that delivers into any cell of a box, one that waits when the box is taken down and is linked again when another is built) and `.Save` (a world with boxes round-trips, and overlapping or overhanging boxes are refused).
+- **Ports.** A kind has up to `MaxPorts` (8) ports. A port is a cell of the box counted from its lowest column, row and level (for a structure facing east), the direction it faces out of the box (the four horizontal ones, as for facing, and up and down) and a type (items for now: a port meets only a port of its type). It lies on the face of the box it points out of, which `Validate` checks. At most one port of a kind is an output, which hands on; the others take in. `PlacePort` is where a port is on the map: its cell turned a quarter turn at a time with the box, and its direction with it (up and down do not turn).
+- **Links.** A structure hands on through its output port, to the cell outside that port's face; a kind with no output port hands on to the cell just past the front edge of its box, in the row or column of its lowest cell, as before ports. The structure on that cell takes the items unless its kind has input ports and none is on that cell facing back at the giver (`AcceptsFrom`): a kind with no input port takes items from any side, so the base content and a mod's structures behave as before, and a kind that has some takes them only there. Up and down ports meet nothing yet, as the world is one level. When a structure is placed or taken down the structures on the ring of cells around its box are linked again, since any of them may have given to it, and the tick follows the stored link and looks nothing up.
+- **Save and load.** The save format is as before (a slot holds the corner, the kind and the facing). A load refuses a box that overlaps another one, one that leaves the map, and one that needs ore where there is none under part of it; the index is built again from the headers. The simulation version went up (10 to 11, then 12 for ports), since the hash of the content changed.
+- **Tests.** `DFSim.Factory.Ports.Content` (every face, every way a port is refused, one output at most), `.Place` (a port turned the four ways, always in the box and on its face), `.Link` (a chest that takes in only at one end, from one side: the belts that are not at its port keep their items, also turned; a belt that hands on through a port and not past its front; a target taken away and built again) and `.Save` (a load links by ports as before). `DFSim.Factory.Boxes.Content` (the size is hashed, and a size of 0 or over a chunk or the height limit is refused, the largest accepted), `.Place` (the box turning, every cell of it standing for the structure and none around, every overlap refused from every side by every kind, face to face allowed, the edges of the map for a box and a turned box, removal from a far cell, ore under every cell), `.Link` (a belt that delivers into any cell of a box, one that waits when the box is taken down and is linked again when another is built) and `.Save` (a world with boxes round-trips, and overlapping or overhanging boxes are refused).
 
 ## Entities
 
@@ -253,6 +255,6 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 - `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
 - `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
 - `Units`: see [Units and cells](#units-and-cells). `Chunks`: see [The chunk index](#the-chunk-index).
-- `Boxes`: see [Boxes](#boxes).
+- `Boxes`: see [Boxes and ports](#boxes-and-ports).
 - `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
 - `Save`: play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included.

@@ -683,11 +683,69 @@ namespace DFSim
 		}
 	}
 
+	bool FFactorySimulation::AcceptsFrom(EntitySlot Target, int32 X, int32 Y, uint8 FromDirection, uint8 Type) const
+	{
+		const FEntityHeader& Header = Entities.Headers[Target];
+		const FStructureDef& Def = Content.GetDef(Header.Kind);
+		if (Def.NumInputs() == 0)
+		{
+			return true;
+		}
+		const FCellBox Box = BoxOfHeader(Header);
+		const uint8 Back = static_cast<uint8>((FromDirection + 2) % 4);
+		for (int32 Index = 0; Index < Def.NumPorts; ++Index)
+		{
+			const FPortDef& Port = Def.Ports[Index];
+			if (Port.bOutput || Port.Type != Type)
+			{
+				continue;
+			}
+			const FPlacedPort PortAt = PlacePort(Def, Port, Box.Corner.X, Box.Corner.Y, Header.Direction);
+			if (PortAt.Cell.X == X && PortAt.Cell.Y == Y && PortAt.Direction == Back)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void FFactorySimulation::Relink(EntitySlot Slot)
 	{
 		const FEntityHeader& Header = Entities.Headers[Slot];
-		const GridCell Next = Ahead(BoxOfHeader(Header), Header.Direction);
-		Entities.Targets[Slot] = Next < 0 ? -1 : SlotAt(Next % Width, Next / Width);
+		const FStructureDef& Def = Content.GetDef(Header.Kind);
+		const FCellBox Box = BoxOfHeader(Header);
+		Entities.Targets[Slot] = -1;
+		const FPortDef* Output = Def.FindOutput();
+		GridCell Next = -1;
+		uint8 Through = Header.Direction;
+		uint8 Type = 0;
+		if (Output == nullptr)
+		{
+			Next = Ahead(Box, Header.Direction);
+		}
+		else
+		{
+			// Through the output port: the cell outside its face. Up and down ports meet nothing on a map of one level.
+			const FPlacedPort PortAt = PlacePort(Def, *Output, Box.Corner.X, Box.Corner.Y, Header.Direction);
+			if (PortAt.Direction < 4)
+			{
+				const int32 StepX = PortAt.Direction == 0 ? 1 : (PortAt.Direction == 2 ? -1 : 0);
+				const int32 StepY = PortAt.Direction == 3 ? 1 : (PortAt.Direction == 1 ? -1 : 0);
+				const int32 X = PortAt.Cell.X + StepX;
+				const int32 Y = PortAt.Cell.Y + StepY;
+				Next = InBounds(X, Y) ? IndexOf(X, Y) : -1;
+				Through = PortAt.Direction;
+				Type = Output->Type;
+			}
+		}
+		if (Next >= 0)
+		{
+			const EntitySlot Target = SlotAt(Next % Width, Next / Width);
+			if (Target >= 0 && AcceptsFrom(Target, Next % Width, Next / Width, Through, Type))
+			{
+				Entities.Targets[Slot] = Target;
+			}
+		}
 	}
 
 	void FFactorySimulation::RelinkAround(const FCellBox& Box)

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 
 #include "Factory/FactoryTypes.h"
+#include "Factory/FactoryUnits.h"
 #include "Hash/StateHasher.h"
 
 namespace DFSim
@@ -101,6 +102,49 @@ namespace DFSim
 		[[nodiscard]] int32 Stacks() const { return static_cast<int32>(InputSlots) + static_cast<int32>(OutputSlots); }
 	};
 
+	// The six directions a port can face: the four horizontal ones (the same numbers as EDirection, for a structure facing east) and up and down
+	enum class EPortDirection : uint8
+	{
+		East = 0,
+		North,
+		West,
+		South,
+		Up,
+		Down,
+		Count
+	};
+
+	// What a port carries; a port meets only a port of the same type. Items for now: power, fluids and rail are later types.
+	enum class EPortType : uint8
+	{
+		Item = 0,
+		Count
+	};
+
+	// The most ports a kind has
+	constexpr int32 MaxPorts = 8;
+
+	// A place where a structure hands items on or takes them in, on a face of its box. It is given for a structure facing east, as a cell of the box counted from
+	// its lowest column, row and level, and the direction it faces out of the box, so it lies on that face of the box. A quarter turn of the structure turns it.
+	struct FPortDef
+	{
+		uint8 X = 0;
+		uint8 Y = 0;
+		uint8 Level = 0;
+		uint8 Direction = 0;
+		uint8 Type = 0;
+
+		// Hands items on (at most one per kind) rather than taking them in
+		bool bOutput = false;
+	};
+
+	// A port of a structure standing on the map: the cell of the structure that has it, and the direction it faces
+	struct FPlacedPort
+	{
+		FCell Cell;
+		uint8 Direction = 0;
+	};
+
 	// One kind of structure: a row of the table. The id (the pack and the number in it) is permanent: never reused and never renumbered, it is what saves refer
 	// to, while the runtime index (the position in the table, counting from 1) is what the state and the commands hold. What the row has is the machine it is,
 	// and a placement rule.
@@ -120,7 +164,40 @@ namespace DFSim
 		uint8 Width = 1;
 		uint8 Depth = 1;
 		uint8 Height = 1;
+
+		// Its ports, the first NumPorts of the array. A kind with no input port takes items from any side, and one with no output port hands on to the cell past the
+		// front edge of its box (what a structure did before ports); each input port limits what takes items in to the cells it is on.
+		uint8 NumPorts = 0;
+		FPortDef Ports[MaxPorts];
+
+		// The output port, or nullptr when there is none
+		[[nodiscard]] const FPortDef* FindOutput() const
+		{
+			for (int32 Index = 0; Index < NumPorts; ++Index)
+			{
+				if (Ports[Index].bOutput)
+				{
+					return &Ports[Index];
+				}
+			}
+			return nullptr;
+		}
+
+		// How many input ports it has
+		[[nodiscard]] int32 NumInputs() const
+		{
+			int32 Count = 0;
+			for (int32 Index = 0; Index < NumPorts; ++Index)
+			{
+				Count += Ports[Index].bOutput ? 0 : 1;
+			}
+			return Count;
+		}
 	};
+
+	// Where a port is on the map, for a structure of this kind facing Facing (an EDirection) whose box has its lowest column and row at CornerX, CornerY at level 0:
+	// the port's cell turned a quarter turn at a time with the box, and its direction turned with it (up and down do not turn)
+	[[nodiscard]] DFSIMFACTORY_API FPlacedPort PlacePort(const FStructureDef& Def, const FPortDef& Port, int32 CornerX, int32 CornerY, uint8 Facing);
 
 	// The reasons a table of content is refused
 	enum class EContentError : uint8
@@ -135,7 +212,8 @@ namespace DFSim
 		BadParameter,
 		BadRecipe,
 		TooManyPacks,
-		BadSize
+		BadSize,
+		BadPort
 	};
 
 	// The content of a game: the table of items, the table of kinds, the table of machines they use and the table of recipes the machines work. It is immutable once made (nothing writes to it after
@@ -209,10 +287,11 @@ namespace DFSim
 		// Saves name a pack by it.
 		[[nodiscard]] TArray<PackId> Packs() const;
 
-		// Checks everything the simulation relies on: the box of a kind is at least a cell and fits a chunk, the numbers of items and kinds are not zero and, pack by pack, ascend, there are at most
-		// 255 packs, stacks hold something, every kind has a machine that exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are
-		// what the simulation can run: they hold something, the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no recipe has no
-		// output. A table that passes cannot make the simulation read outside an array or loop, or wait for a batch that can never start.
+		// Checks everything the simulation relies on: the box of a kind is at least a cell and fits a chunk, its ports are on faces of the box, at most one hands on and none repeats, the numbers of
+		// items and kinds are not zero and, pack by pack, ascend, there are at most 255 packs, stacks hold something, every kind has a machine that exists, recipes take at least two ticks, make
+		// something and name items that exist once each with an amount, and machines are what the simulation can run: they hold something, the recipe they work exists, their stacks are the recipe's
+		// lines and hold at least the amount of each, and a machine with no recipe has no output. A table that passes cannot make the simulation read outside an array or loop, or wait for a batch
+		// that can never start.
 		[[nodiscard]] EContentError Validate() const;
 
 		// The hash of every table, field by field in a fixed order
