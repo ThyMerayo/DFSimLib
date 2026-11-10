@@ -162,7 +162,7 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 ### Not built yet
 
 - the bake (the editor assets, the pack ids, compiling several packs, a [sample mod](content-assets.md#the-sample-mod) and [loading mods in a session](content-assets.md#mods-in-a-session) are built);
-- sockets, and boxes and ports in the assets and bundles of mods (a mod's structures are one cell with no ports for now), ports of other types than items, and more than one output port;
+- sockets, ports of other types than items, and more than one output port;
 - a stack size that differs between items in the base content;
 - tombstones and migrations;
 - exchanging the hash of the content when a session connects.
