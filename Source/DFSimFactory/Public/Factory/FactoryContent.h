@@ -114,6 +114,12 @@ namespace DFSim
 
 		// The index into the table of machines
 		ParamRow Machine = -1;
+
+		// The box of whole cells it fills when facing east: how many cells wide (x), deep (y) and tall (levels). A quarter turn swaps width and depth. At most a
+		// chunk wide and deep and MaxBoxHeight tall (see FactoryUnits.h), so a box touches at most four chunks.
+		uint8 Width = 1;
+		uint8 Depth = 1;
+		uint8 Height = 1;
 	};
 
 	// The reasons a table of content is refused
@@ -128,7 +134,8 @@ namespace DFSim
 		NoMachine,
 		BadParameter,
 		BadRecipe,
-		TooManyPacks
+		TooManyPacks,
+		BadSize
 	};
 
 	// The content of a game: the table of items, the table of kinds, the table of machines they use and the table of recipes the machines work. It is immutable once made (nothing writes to it after
@@ -202,10 +209,10 @@ namespace DFSim
 		// Saves name a pack by it.
 		[[nodiscard]] TArray<PackId> Packs() const;
 
-		// Checks everything the simulation relies on: the numbers of items and kinds are not zero and, pack by pack, ascend, there are at most 255 packs, stacks hold something, every kind has a
-		// machine that exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are what the simulation can run: they hold something,
-		// the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no recipe has no output. A table that passes cannot make the
-		// simulation read outside an array or loop, or wait for a batch that can never start.
+		// Checks everything the simulation relies on: the box of a kind is at least a cell and fits a chunk, the numbers of items and kinds are not zero and, pack by pack, ascend, there are at most
+		// 255 packs, stacks hold something, every kind has a machine that exists, recipes take at least two ticks, make something and name items that exist once each with an amount, and machines are
+		// what the simulation can run: they hold something, the recipe they work exists, their stacks are the recipe's lines and hold at least the amount of each, and a machine with no recipe has no
+		// output. A table that passes cannot make the simulation read outside an array or loop, or wait for a batch that can never start.
 		[[nodiscard]] EContentError Validate() const;
 
 		// The hash of every table, field by field in a fixed order
