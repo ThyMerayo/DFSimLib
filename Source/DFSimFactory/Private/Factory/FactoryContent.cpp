@@ -244,6 +244,10 @@ namespace DFSim
 			{
 				return EContentError::NoMachine;
 			}
+			if (Def.Width < 1 || Def.Width > CellsPerChunk || Def.Depth < 1 || Def.Depth > CellsPerChunk || Def.Height < 1 || Def.Height > MaxBoxHeight)
+			{
+				return EContentError::BadSize;
+			}
 		}
 		for (int32 Index = 0; Index < Recipes.Num(); ++Index)
 		{
@@ -314,6 +318,9 @@ namespace DFSim
 			Hasher.AddU16(Def.Id);
 			Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
 			Hasher.AddI32(Def.Machine);
+			Hasher.AddU8(Def.Width);
+			Hasher.AddU8(Def.Depth);
+			Hasher.AddU8(Def.Height);
 		}
 		Hasher.AddU32(static_cast<uint32>(Recipes.Num()));
 		for (int32 Index = 0; Index < Recipes.Num(); ++Index)

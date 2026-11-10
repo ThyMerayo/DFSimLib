@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Factory/FactoryChunks.h"
 #include "Factory/FactoryContent.h"
 #include "Factory/FactoryTypes.h"
 #include "Hash/IncrementalHash.h"
@@ -28,10 +29,11 @@ namespace DFSim
 	// The Type of the commands the factory understands. Args are listed per command; anything else is refused.
 	enum class EFactoryCommand : uint16
 	{
-		// X, Y, kind (the runtime index of a row of the content, see EBuilding for the base content), EDirection: build on an empty tile
+		// X, Y, kind (the runtime index of a row of the content, see EBuilding for the base content), EDirection: build a structure whose box has its lowest column
+		// and row at X, Y once turned to face that way, on cells that are free (and, for a kind that needs ore, all on ore)
 		Place = 1,
 
-		// X, Y: take down whatever stands on the tile
+		// X, Y: take down the structure that has a cell at X, Y, all of it
 		Remove = 2
 	};
 
@@ -108,12 +110,16 @@ namespace DFSim
 	// The factory on a tile grid, made of entities. Everything is integers: structures are addressed by column and row when a player acts on them, never by
 	// position, so there is nothing to round. This holds the world, the rules of building and how items move; what the machines make out of them comes on top.
 	//
+	// A structure fills a box of whole cells (its kind's box, turned a quarter turn at a time by its facing) and the box is its place: Header.Cell is the box's
+	// lowest column and row. Boxes never overlap. Which structure is on a cell is asked of the chunk index (FChunkIndex), which is derived from the headers.
+	//
 	// The terrain (the ore) is one value per cell and never changes. Every structure is an entity: a slot in dense arrays, with a header (kind, facing, owner
 	// and cell) and, in arrays of their own indexed by the same slot, its state: the stacks of items it holds and how far along its batch is. A slot is found
 	// again by its slot and generation (FEntityId); a slot freed by taking a structure down goes on a list of free
 	// slots, the next building to be placed takes the slot most recently freed, and the list is part of the saved state, so every peer gives the same slot
-	// to the same building. Three things are derived and neither saved nor hashed: the grid that says which slot stands on each cell, and for each structure
-	// the slot it faces (its link), both worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the grid.
+	// to the same building. Two things are derived and neither saved nor hashed: the chunk index, which says which slot stands on each cell, and for each structure
+	// the slot it faces (its link), worked out when a structure is placed or taken down, so a tick follows links and looks nothing up on the map. A structure faces
+	// the cell just past the front edge of its box, in the row or column of its lowest cell, until ports say where it hands on.
 	//
 	// Items are rows of the table of items of the content, and the state holds their runtime index (0: no item); saves name them by their permanent id.
 	//
@@ -134,7 +140,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 10;
+		static constexpr uint32 Version = 11;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -160,6 +166,13 @@ namespace DFSim
 
 		// The structure standing on a cell: an invalid id off the map and where nothing stands
 		[[nodiscard]] FEntityId FindAt(int32 X, int32 Y) const;
+
+		// The box a structure of this kind fills when placed with its lowest column and row at X, Y and facing Direction: the kind's box with width and depth
+		// swapped for a quarter turn (north and south), at level 0 since the world is one level so far. The kind and the direction must be valid.
+		[[nodiscard]] FCellBox BoxFor(int32 X, int32 Y, int32 Kind, int32 Direction) const;
+
+		// The box a structure stands on: the slot must be taken
+		[[nodiscard]] FCellBox GetBox(EntitySlot Slot) const;
 
 		// What a Place command with these arguments would come to now, without placing anything: Done when it would build. Place is this check and then the
 		// building, so a preview that asks here shows what the command will be allowed to do (until another command in the queue changes the answer)
@@ -275,18 +288,20 @@ namespace DFSim
 		// A slot for a new structure: the most recently freed one, or a new one at the end
 		EntitySlot Allocate();
 
-		// The cell a building faces, or -1 off the map
-		[[nodiscard]] static GridCell Ahead(GridCell Index, uint8 Direction);
+		// The cell a structure with this box faces, or -1 off the map: past the front edge, in the row or column of the box's lowest cell
+		[[nodiscard]] static GridCell Ahead(const FCellBox& Box, uint8 Direction);
+
+		// The box of a header's structure, taken or being loaded: the kind must be valid and the cell on the map
+		[[nodiscard]] FCellBox BoxOfHeader(const FEntityHeader& Header) const;
+
+		// The slot of the structure that has a cell at X, Y, or -1 off the map and where nothing stands
+		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y) const;
 
 		// Works out which slot a structure faces: the one on the cell ahead of it, if any
-		void Relink(EntitySlot Slot)
-		{
-			const GridCell Next = Ahead(Entities.Headers[Slot].Cell, Entities.Headers[Slot].Direction);
-			Entities.Targets[Slot] = Next < 0 ? -1 : CellEntity[Next];
-		}
+		void Relink(EntitySlot Slot);
 
-		// Works out again what the structures on the four cells around a cell face, after a structure was placed or taken down on it
-		void RelinkAround(GridCell Cell);
+		// Works out again what the structures around a box face, after a structure was placed or taken down on it: any of them may have faced it
+		void RelinkAround(const FCellBox& Box);
 
 		// The row of a structure's kind and its machine: the slot must be taken
 		[[nodiscard]] const FStructureDef& DefOf(EntitySlot Slot) const { return Content.GetDef(Entities.Headers[Slot].Kind); }
@@ -329,8 +344,8 @@ namespace DFSim
 		int32 Stride = 0;
 		// The terrain: one value per cell, 1 where there is ore
 		TArray<uint8> Ore;
-		// Which slot stands on each cell, or -1: derived from the headers, so neither saved nor hashed
-		TArray<EntitySlot> CellEntity;
+		// Which slot stands on each cell: derived from the headers, so neither saved nor hashed
+		FChunkIndex Chunks;
 		FEntities Entities;
 		uint64 TerrainHash = 0;
 		// The sum of the slots' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a slot marks it.

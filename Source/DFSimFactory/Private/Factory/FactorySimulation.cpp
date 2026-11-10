@@ -4,15 +4,25 @@
 
 namespace DFSim
 {
+	namespace
+	{
+		// Whether the box lies inside the grid of the prototype
+		bool FitsGrid(const FCellBox& Box)
+		{
+			return Box.Corner.X >= 0 && Box.Corner.Y >= 0 && Box.Corner.X + Box.Width <= FFactorySimulation::Width && Box.Corner.Y + Box.Depth <= FFactorySimulation::Height;
+		}
+	} // namespace
+} // namespace DFSim
+
+namespace DFSim
+{
 	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent) : Content(InContent), ContentHash(InContent.Hash()), Stride(InContent.MaxStacks())
 	{
 		Rng.Seed(Seed, 77);
 		Ore.Reserve(TileCount);
-		CellEntity.Reserve(TileCount);
 		for (int32 Index = 0; Index < TileCount; ++Index)
 		{
 			Ore.Add(0);
-			CellEntity.Add(-1);
 		}
 		for (int32 Deposit = 0; Deposit < DepositCount; ++Deposit)
 		{
@@ -36,10 +46,9 @@ namespace DFSim
 
 	FTile FFactorySimulation::GetTile(int32 X, int32 Y) const
 	{
-		const GridCell Cell = IndexOf(X, Y);
 		FTile Tile;
-		Tile.Ore = Ore[Cell];
-		const EntitySlot Slot = CellEntity[Cell];
+		Tile.Ore = Ore[IndexOf(X, Y)];
+		const EntitySlot Slot = SlotAt(X, Y);
 		if (Slot >= 0)
 		{
 			const FEntityHeader& Header = Entities.Headers[Slot];
@@ -64,11 +73,11 @@ namespace DFSim
 
 	uint32 FFactorySimulation::GetStored(int32 X, int32 Y, uint32 Item) const
 	{
-		if (!InBounds(X, Y) || CellEntity[IndexOf(X, Y)] < 0)
+		const EntitySlot Slot = SlotAt(X, Y);
+		if (Slot < 0)
 		{
 			return 0;
 		}
-		const EntitySlot Slot = CellEntity[IndexOf(X, Y)];
 		uint32 Total = 0;
 		for (int32 Index = 0; Index < Stride; ++Index)
 		{
@@ -80,12 +89,13 @@ namespace DFSim
 
 	FEntityId FFactorySimulation::FindAt(int32 X, int32 Y) const
 	{
-		if (!InBounds(X, Y) || CellEntity[IndexOf(X, Y)] < 0)
+		const EntitySlot Slot = SlotAt(X, Y);
+		if (Slot < 0)
 		{
 			return FEntityId();
 		}
 		FEntityId Id;
-		Id.Index = CellEntity[IndexOf(X, Y)];
+		Id.Index = Slot;
 		Id.Generation = Entities.Headers[Id.Index].Generation;
 		return Id;
 	}
@@ -122,7 +132,7 @@ namespace DFSim
 		{
 			return false;
 		}
-		const EntitySlot Slot = CellEntity[IndexOf(X, Y)];
+		const EntitySlot Slot = SlotAt(X, Y);
 		if (Slot < 0 || !MachineOf(Slot).IsRelay())
 		{
 			return false;
@@ -267,12 +277,7 @@ namespace DFSim
 			}
 		}
 		FEntities Loaded;
-		TArray<EntitySlot> LoadedCells;
-		LoadedCells.Reserve(TileCount);
-		for (GridCell Cell = 0; Cell < TileCount; ++Cell)
-		{
-			LoadedCells.Add(-1);
-		}
+		FChunkIndex LoadedChunks;
 		const TArray<PackId> Packs = Content.Packs();
 		int32 FreeSlots = 0;
 		for (EntitySlot Slot = 0; Slot < static_cast<EntitySlot>(SlotCount); ++Slot)
@@ -316,13 +321,14 @@ namespace DFSim
 			{
 				++FreeSlots;
 			}
-			else if (LoadedCells[Header.Cell] >= 0)
-			{
-				return false;
-			}
 			else
 			{
-				LoadedCells[Header.Cell] = Slot;
+				// A box that overlaps another structure's is refused: the index lists boxes, it does not judge them
+				const FCellBox Box = BoxOfHeader(Header);
+				if (!LoadedChunks.IsFree(Box) || !LoadedChunks.Add(Slot, Box))
+				{
+					return false;
+				}
 			}
 		}
 		// The free list holds every free slot once and nothing else, and ends
@@ -358,7 +364,7 @@ namespace DFSim
 		Produced = LoadedProduced;
 		Ore = LoadedOre;
 		Entities = Loaded;
-		CellEntity = LoadedCells;
+		Chunks = MoveTemp(LoadedChunks);
 		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
 		{
 			if (Entities.Headers[Slot].Kind != 0)
@@ -491,7 +497,60 @@ namespace DFSim
 		{
 			return false;
 		}
-		return !Def->bRequiresOre || Terrain[Header.Cell] == 1;
+		// The box is on the map, and a kind that needs ore has it under every cell
+		const FCellBox Box = BoxOfHeader(Header);
+		if (!FitsGrid(Box))
+		{
+			return false;
+		}
+		for (int32 Y = Box.Corner.Y; Def->bRequiresOre && Y < Box.Corner.Y + Box.Depth; ++Y)
+		{
+			for (int32 X = Box.Corner.X; X < Box.Corner.X + Box.Width; ++X)
+			{
+				if (Terrain[IndexOf(X, Y)] != 1)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	FCellBox FFactorySimulation::BoxFor(int32 X, int32 Y, int32 Kind, int32 Direction) const
+	{
+		const FStructureDef& Def = Content.GetDef(static_cast<uint32>(Kind));
+		// A quarter turn (north or south) swaps width and depth
+		const bool bTurned = Direction == static_cast<int32>(EDirection::North) || Direction == static_cast<int32>(EDirection::South);
+		FCellBox Box;
+		Box.Corner.X = static_cast<int16>(X);
+		Box.Corner.Y = static_cast<int16>(Y);
+		Box.Corner.Level = 0;
+		Box.Width = bTurned ? Def.Depth : Def.Width;
+		Box.Depth = bTurned ? Def.Width : Def.Depth;
+		Box.Height = Def.Height;
+		return Box;
+	}
+
+	FCellBox FFactorySimulation::BoxOfHeader(const FEntityHeader& Header) const
+	{
+		return BoxFor(Header.Cell % Width, Header.Cell / Width, Header.Kind, Header.Direction);
+	}
+
+	FCellBox FFactorySimulation::GetBox(EntitySlot Slot) const
+	{
+		return BoxOfHeader(Entities.Headers[Slot]);
+	}
+
+	EntitySlot FFactorySimulation::SlotAt(int32 X, int32 Y) const
+	{
+		if (!InBounds(X, Y))
+		{
+			return -1;
+		}
+		FCell Cell;
+		Cell.X = static_cast<int16>(X);
+		Cell.Y = static_cast<int16>(Y);
+		return Chunks.At(Cell);
 	}
 
 	EFactoryResult FFactorySimulation::CheckPlace(int32 X, int32 Y, int32 Kind, int32 Direction) const
@@ -509,14 +568,27 @@ namespace DFSim
 		{
 			return EFactoryResult::BadDirection;
 		}
-		const GridCell Cell = IndexOf(X, Y);
-		if (CellEntity[Cell] >= 0)
+		const FCellBox Box = BoxFor(X, Y, Kind, Direction);
+		if (!FitsGrid(Box))
+		{
+			return EFactoryResult::OutOfBounds;
+		}
+		if (!Chunks.IsFree(Box))
 		{
 			return EFactoryResult::Occupied;
 		}
-		if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre && Ore[Cell] == 0)
+		if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre)
 		{
-			return EFactoryResult::NeedsOre;
+			for (int32 CellY = Y; CellY < Y + Box.Depth; ++CellY)
+			{
+				for (int32 CellX = X; CellX < X + Box.Width; ++CellX)
+				{
+					if (Ore[IndexOf(CellX, CellY)] == 0)
+					{
+						return EFactoryResult::NeedsOre;
+					}
+				}
+			}
 		}
 		return EFactoryResult::Done;
 	}
@@ -528,18 +600,19 @@ namespace DFSim
 		{
 			return Checked;
 		}
-		const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
+		const FCellBox Box = BoxFor(Command.Args[0], Command.Args[1], Command.Args[2], Command.Args[3]);
 		const EntitySlot Slot = Allocate();
 		FEntityHeader& Header = Entities.Headers[Slot];
-		Header.Cell = Cell;
+		Header.Cell = IndexOf(Command.Args[0], Command.Args[1]);
 		Header.Kind = static_cast<KindIndex>(Command.Args[2]);
 		Header.Direction = static_cast<uint8>(Command.Args[3]);
 		Header.Owner = Command.Player;
-		CellEntity[Cell] = Slot;
+		const bool bListed = Chunks.Add(Slot, Box);
+		check(bListed);
 		EntityHash.MarkDirty(Slot);
-		// The new structure faces what is there, and what faces its cell now faces it
+		// The new structure faces what is there, and what faces its box now faces it
 		Relink(Slot);
-		RelinkAround(Cell);
+		RelinkAround(Box);
 		++Placed;
 		return EFactoryResult::Done;
 	}
@@ -550,12 +623,14 @@ namespace DFSim
 		{
 			return EFactoryResult::OutOfBounds;
 		}
-		const GridCell Cell = IndexOf(Command.Args[0], Command.Args[1]);
-		const EntitySlot Slot = CellEntity[Cell];
+		const EntitySlot Slot = SlotAt(Command.Args[0], Command.Args[1]);
 		if (Slot < 0)
 		{
 			return EFactoryResult::Empty;
 		}
+		const FCellBox Box = GetBox(Slot);
+		const bool bUnlisted = Chunks.Remove(Slot, Box);
+		check(bUnlisted);
 		// The slot goes to the head of the free list, with a new generation so that no old id reaches it
 		FEntityHeader& Header = Entities.Headers[Slot];
 		Header.Kind = 0;
@@ -571,9 +646,8 @@ namespace DFSim
 		}
 		Entities.Progress[Slot] = 0;
 		Entities.Targets[Slot] = -1;
-		CellEntity[Cell] = -1;
 		EntityHash.MarkDirty(Slot);
-		RelinkAround(Cell);
+		RelinkAround(Box);
 		++Removed;
 		return EFactoryResult::Done;
 	}
@@ -592,31 +666,43 @@ namespace DFSim
 		return Slot;
 	}
 
-	GridCell FFactorySimulation::Ahead(GridCell Index, uint8 Direction)
+	GridCell FFactorySimulation::Ahead(const FCellBox& Box, uint8 Direction)
 	{
-		const int32 X = Index % Width;
-		const int32 Y = Index / Width;
+		const int32 X = Box.Corner.X;
+		const int32 Y = Box.Corner.Y;
 		switch (static_cast<EDirection>(Direction))
 		{
 			case EDirection::East:
-				return InBounds(X + 1, Y) ? IndexOf(X + 1, Y) : -1;
+				return InBounds(X + Box.Width, Y) ? IndexOf(X + Box.Width, Y) : -1;
 			case EDirection::North:
 				return InBounds(X, Y - 1) ? IndexOf(X, Y - 1) : -1;
 			case EDirection::West:
 				return InBounds(X - 1, Y) ? IndexOf(X - 1, Y) : -1;
 			default:
-				return InBounds(X, Y + 1) ? IndexOf(X, Y + 1) : -1;
+				return InBounds(X, Y + Box.Depth) ? IndexOf(X, Y + Box.Depth) : -1;
 		}
 	}
 
-	void FFactorySimulation::RelinkAround(GridCell Cell)
+	void FFactorySimulation::Relink(EntitySlot Slot)
 	{
-		for (uint8 Direction = 0; Direction < static_cast<uint8>(EDirection::Count); ++Direction)
+		const FEntityHeader& Header = Entities.Headers[Slot];
+		const GridCell Next = Ahead(BoxOfHeader(Header), Header.Direction);
+		Entities.Targets[Slot] = Next < 0 ? -1 : SlotAt(Next % Width, Next / Width);
+	}
+
+	void FFactorySimulation::RelinkAround(const FCellBox& Box)
+	{
+		// Every cell of the ring around the box: a structure standing on one may face the box
+		for (int32 Y = Box.Corner.Y - 1; Y <= Box.Corner.Y + Box.Depth; ++Y)
 		{
-			const GridCell Near = Ahead(Cell, Direction);
-			if (Near >= 0 && CellEntity[Near] >= 0)
+			for (int32 X = Box.Corner.X - 1; X <= Box.Corner.X + Box.Width; ++X)
 			{
-				Relink(CellEntity[Near]);
+				const bool bInside = X >= Box.Corner.X && X < Box.Corner.X + Box.Width && Y >= Box.Corner.Y && Y < Box.Corner.Y + Box.Depth;
+				const EntitySlot Near = bInside ? -1 : SlotAt(X, Y);
+				if (Near >= 0)
+				{
+					Relink(Near);
+				}
 			}
 		}
 	}
