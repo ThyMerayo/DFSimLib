@@ -19,6 +19,10 @@ namespace DFSim
 	constexpr int32 CellsPerChunk = 16;
 	constexpr int32 ChunksPerSide = WorldSide / CellsPerChunk;
 
+	// The tallest a structure's box can be, in levels (proposed): a taller thing is made of pieces, as a vertical conveyor is. It bounds how far below a query a
+	// box can start and still reach it, which is what lets a chunk be searched by height
+	constexpr int32 MaxBoxHeight = 32;
+
 	// A cell: its column, its row and its level. A position is the corner of a box, the lowest of each
 	struct FCell
 	{

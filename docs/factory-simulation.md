@@ -9,6 +9,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 - [How a tick runs](#how-a-tick-runs)
 - [Content](#content)
 - [Units and cells](#units-and-cells)
+- [The chunk index](#the-chunk-index)
 - [Entities](#entities)
 - [Hash, save and load](#hash-save-and-load)
 - [Running it](#running-it)
@@ -174,6 +175,18 @@ They are plain aliases, so the compiler does not tell them apart, but the code s
 - **64 bits.** `Footprint`, `Volume` and `DistanceSquared` are worked out in 64 bits.
 - **Tests.** `DFSim.Factory.Units.Floor` (around zero, at the chunk borders, the lowest `int32`, quotient and remainder putting the value back together) and `DFSim.Factory.Units.Box` (the world's edges on every axis, cells in a box, overlaps including touching and standing on top, the chunks touched at the borders, and the 64-bit sizes at their largest).
 
+## The chunk index
+
+`FChunkIndex` (`FactoryChunks.h`) is where the structures of the larger world are found by place ([Requirements](requirements.md#the-world)). Like the units it is not used by the running simulation yet, which still looks cells up on its 32 x 32 grid; the box placement is what puts it to use.
+
+- **Dense chunks.** A dense array of `ChunksPerSide` x `ChunksPerSide` chunks (256 x 256, each `CellsPerChunk` = 16 cells on a side), each a list of entries: a slot and its whole box (16 bytes), so a query reads the box without looking the structure up. A dense array is simpler and more predictable than a hash table, and 65,536 empty lists are affordable.
+- **Listed once for each chunk it touches.** A box is at most one chunk wide and deep and at most `MaxBoxHeight` (32, proposed) tall, so it touches at most four chunks and is listed in each; `Add` refuses anything bigger, a box not wholly in the world, a negative slot and a slot already listed at that height, and changes nothing when it does.
+- **Sorted by height.** A chunk is kept in order of the height of each box's bottom and then by slot, so a query narrows to a range of heights by binary search: a box starting more than `MaxBoxHeight` - 1 levels below the query cannot reach it, and one starting at or above its top cannot either. A tower or a dense stack does not slow down the queries for the rest of the chunk.
+- **Queries.** `IsFree` (what a placement asks), `Find` (the slots of the structures overlapping a box, ascending and each once, though a structure in several chunks is found in each) and `At` (the structure on a cell, or -1).
+- **Remove** takes a structure out of every chunk it was in, and wants the box it was added with: another box means the caller's idea of where the structure is has gone stale, so it is refused and nothing changes.
+- **Derived.** It is neither saved nor hashed: a loaded world indexes its structures again by adding them. What it holds and answers does not depend on the order they were added in, since a chunk's order is by height and slot and a result is by slot.
+- **Tests.** `DFSim.Factory.Chunks.Basic` (the entries of a box across four chunks, placement and lookup at the borders and face to face, each query result once and ascending, everything it refuses, removal) and `DFSim.Factory.Chunks.Random` (3,000 random placements and removals of boxes of every size and height against a plain search of every box for `IsFree`, `Find` and `At`; the same structures added in reverse give the same chunks entry for entry, each chunk in order).
+
 ## Entities
 
 Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now.
@@ -225,6 +238,6 @@ Everything is saved, hashed and snapshotted: the counters, the hash of the conte
 - `Assembler`: an ore and two plates from two belts to a gear in the chest, tick by tick, plates alone making nothing, a gear refused, and a save restored partway.
 - `Content`: the base content, every way a table or a machine is refused, and the hash of a table.
 - `ContentRun`: content other than the base running, with items that stack to different sizes: a belt that moves every tick, chests of one and two stacks, a stack that holds one kind only, a belt that holds several items, a miner on another interval, a machine of plates into ore, kinds that are not there refused, and saves that name kinds and items by id and are refused by other content.
-- `Units`: see [Units and cells](#units-and-cells).
+- `Units`: see [Units and cells](#units-and-cells). `Chunks`: see [The chunk index](#the-chunk-index).
 - `Entities`: slots given out in order, ids that die with their structure, the freed slot reused last freed first and the free list surviving a save, links found whichever of two structures was built first and after a target is taken down and put back.
 - `Save`: play in two halves through a snapshot, and every way `Load` refuses, the slots and the free list included.
