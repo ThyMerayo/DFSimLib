@@ -156,6 +156,10 @@ namespace DFSim
 		// Whether it can only be placed where there is ore
 		bool bRequiresOre = false;
 
+		// Whether the top of its box is a surface that other structures stand on (a floor): the stand-in for sockets, which will say where and for what. Without
+		// it nothing can be built on it.
+		bool bSurface = false;
+
 		// The index into the table of machines
 		ParamRow Machine = -1;
 

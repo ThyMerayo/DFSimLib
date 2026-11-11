@@ -29,11 +29,13 @@ namespace DFSim
 	// The Type of the commands the factory understands. Args are listed per command; anything else is refused.
 	enum class EFactoryCommand : uint16
 	{
-		// X, Y, kind (the runtime index of a row of the content, see EBuilding for the base content), EDirection: build a structure whose box has its lowest column
-		// and row at X, Y once turned to face that way, on cells that are free (and, for a kind that needs ore, all on ore)
+		// X, Y, kind (the runtime index of a row of the content, see EBuilding for the base content), EDirection plus 256 times the level: build a structure whose
+		// box has its lowest column and row at X, Y once turned to face that way, on cells that are free (and, for a kind that needs ore, all on ore). Level 0 is the
+		// ground; above it the structure stands on the surface of the structure whose top is at that level under its whole footprint (see FStructureDef::bSurface).
+		// The level names the surface, it is not a height the structure is given: where the surface is below is what the simulation reads.
 		Place = 1,
 
-		// X, Y: take down the structure that has a cell at X, Y, all of it
+		// X, Y, level: take down the structure that has the cell X, Y at that level (0 when left out), all of it. One that others stand on is not taken down.
 		Remove = 2
 	};
 
@@ -47,7 +49,11 @@ namespace DFSim
 		Occupied,
 		NeedsOre,
 		Empty,
-		UnknownCommand
+		UnknownCommand,
+		// A structure above the ground with no surface under all of its footprint to stand on (or one that needs ore, which is the ground's)
+		Unsupported,
+		// A removal of a structure that others stand on
+		HasChildren
 	};
 
 	// What is on one square of the world, put together from the terrain and the structure standing there; a copy, for looking at the world. The simulation does
@@ -97,6 +103,8 @@ namespace DFSim
 		KindIndex Kind = 0;
 		PlayerIndex Owner = 0;
 		uint8 Direction = 0;
+		// The level of the bottom of its box: 0 on the ground, above it on a surface
+		uint16 Level = 0;
 	};
 
 	// One stack of a machine: the runtime index of the item (0 when the stack is empty) and how many there are, up to the limit of the stack. An empty stack has
@@ -141,7 +149,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 12;
+		static constexpr uint32 Version = 13;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -160,24 +168,30 @@ namespace DFSim
 		[[nodiscard]] const FContent& GetContent() const { return Content; }
 
 		// What is on a cell: the terrain and the structure that stands there, if any
-		[[nodiscard]] FTile GetTile(int32 X, int32 Y) const;
+		[[nodiscard]] FTile GetTile(int32 X, int32 Y, int32 Level = 0) const;
 
 		// How many of an item (a runtime index) the stacks of the structure on a cell hold: zero off the map and where nothing stands
-		[[nodiscard]] uint32 GetStored(int32 X, int32 Y, uint32 Item) const;
+		[[nodiscard]] uint32 GetStored(int32 X, int32 Y, uint32 Item, int32 Level = 0) const;
 
 		// The structure standing on a cell: an invalid id off the map and where nothing stands
-		[[nodiscard]] FEntityId FindAt(int32 X, int32 Y) const;
+		[[nodiscard]] FEntityId FindAt(int32 X, int32 Y, int32 Level = 0) const;
 
 		// The box a structure of this kind fills when placed with its lowest column and row at X, Y and facing Direction: the kind's box with width and depth
 		// swapped for a quarter turn (north and south), at level 0 since the world is one level so far. The kind and the direction must be valid.
-		[[nodiscard]] FCellBox BoxFor(int32 X, int32 Y, int32 Kind, int32 Direction) const;
+		[[nodiscard]] FCellBox BoxFor(int32 X, int32 Y, int32 Kind, int32 Direction, int32 Level = 0) const;
 
 		// The box a structure stands on: the slot must be taken
 		[[nodiscard]] FCellBox GetBox(EntitySlot Slot) const;
 
 		// What a Place command with these arguments would come to now, without placing anything: Done when it would build. Place is this check and then the
 		// building, so a preview that asks here shows what the command will be allowed to do (until another command in the queue changes the answer)
-		[[nodiscard]] EFactoryResult CheckPlace(int32 X, int32 Y, int32 Kind, int32 Direction) const;
+		[[nodiscard]] EFactoryResult CheckPlace(int32 X, int32 Y, int32 Kind, int32 Direction, int32 Level = 0) const;
+
+		// How many structures stand on the one in a slot, which must be taken: it is not taken down while there are any
+		[[nodiscard]] int32 GetChildCount(EntitySlot Slot) const { return Entities.Children[Slot]; }
+
+		// The slot of the structure the one in a slot stands on, or -1 for one on the ground; the slot must be taken
+		[[nodiscard]] EntitySlot GetParent(EntitySlot Slot) const { return Entities.Parents[Slot]; }
 
 		// Whether the structure the id was made for still stands: not taken down since, and its slot not given to another
 		[[nodiscard]] bool IsAlive(FEntityId Id) const
@@ -209,7 +223,7 @@ namespace DFSim
 		// Puts an item (a runtime index) on a belt, a machine that hands on what it takes in, without any rule or command, for tests and tools that need a world
 		// in a given state. It is not something a player can do: the game itself never calls it. False when there is no such machine, it has no room for the
 		// item, or there is no such item.
-		[[nodiscard]] bool Inject(int32 X, int32 Y, uint32 Item);
+		[[nodiscard]] bool Inject(int32 X, int32 Y, uint32 Item, int32 Level = 0);
 
 		// Carries out one command. The result is what Step counts; it is public so that a front end can ask first.
 		EFactoryResult Apply(const FCommand& Command);
@@ -247,6 +261,11 @@ namespace DFSim
 			TArray<FStack> Stacks;
 			TArray<uint8> Progress;
 			TArray<EntitySlot> Targets;
+
+			// Derived like Targets: the slot a structure stands on (-1 on the ground) and how many structures stand on it. Neither is saved or hashed; a load works
+			// both out, and refuses a world where a structure stands on nothing.
+			TArray<EntitySlot> Parents;
+			TArray<uint16> Children;
 
 			// The head of the list of free slots, or -1
 			EntitySlot FreeHead = -1;
@@ -296,11 +315,16 @@ namespace DFSim
 		[[nodiscard]] FCellBox BoxOfHeader(const FEntityHeader& Header) const;
 
 		// The slot of the structure that has a cell at X, Y, or -1 off the map and where nothing stands
-		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y) const;
+		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y, int32 Level = 0) const;
+
+		// The structure whose surface a box above the ground stands on, looked up in an index and the slots it lists: the one with the cell under the box's corner,
+		// whose kind has a surface, whose top is at the box's bottom and whose footprint holds the whole footprint of the box. -1 when there is none, and for a box
+		// on the ground.
+		[[nodiscard]] EntitySlot FindSupport(const FChunkIndex& Index, const FEntities& Slots, const FCellBox& Box) const;
 
 		// Whether the structure in Target takes items handed over from the cell next to it, X, Y (a cell of its box) by a port facing FromDirection (an EDirection) of
 		// this type: yes when it has no input port, and otherwise only when one of its input ports is on that cell and faces back
-		[[nodiscard]] bool AcceptsFrom(EntitySlot Target, int32 X, int32 Y, uint8 FromDirection, uint8 Type) const;
+		[[nodiscard]] bool AcceptsFrom(EntitySlot Target, int32 X, int32 Y, int32 Level, uint8 FromDirection, uint8 Type) const;
 
 		// Works out which slot a structure hands on to: through its output port, or past the front of its box when it has none, to the structure on that cell if
 		// it takes items from there

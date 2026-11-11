@@ -414,6 +414,7 @@ namespace DFSim
 			Hasher.AddU64(Def.Pack);
 			Hasher.AddU16(Def.Id);
 			Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
+			Hasher.AddU8(Def.bSurface ? 1 : 0);
 			Hasher.AddI32(Def.Machine);
 			Hasher.AddU8(Def.Width);
 			Hasher.AddU8(Def.Depth);
