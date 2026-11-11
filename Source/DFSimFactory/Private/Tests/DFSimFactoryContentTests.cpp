@@ -269,7 +269,7 @@ namespace DFSim::Tests::ContentTests
 
 	// Where the first slot of a save starts, and where the id of its kind and of its first stack are. Each id has a byte before it, the position of its pack among
 	// the packs of the content.
-	constexpr int32 FirstSlotAt = 4 + 8 + 8 + 24 + 8 + 4 + 4 + FFactorySimulation::TileCount;
+	constexpr int32 FirstSlotAt = 4 + 8 + 8 + 24 + 8 + 4 + 4 + FFactorySimulation::TileCount + 8;
 	constexpr int32 KindOffset = 13;
 	constexpr int32 FirstStackOffset = 21;
 } // namespace DFSim::Tests::ContentTests

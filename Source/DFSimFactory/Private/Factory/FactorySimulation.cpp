@@ -16,38 +16,23 @@ namespace DFSim
 
 namespace DFSim
 {
-	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent) : Content(InContent), ContentHash(InContent.Hash()), Stride(InContent.MaxStacks())
+	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent)
+		: FFactorySimulation(Seed, InContent, FTerrain::MakeGenerated(Seed, Width, Height, DepositCount, DepositRadius))
 	{
+	}
+
+	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent, const FTerrain& InTerrain)
+		: Content(InContent), ContentHash(InContent.Hash()), Stride(InContent.MaxStacks()), Terrain(InTerrain), TerrainHash(InTerrain.Hash())
+	{
+		check(Terrain.IsValid() && Terrain.Width == Width && Terrain.Depth == Height);
 		Rng.Seed(Seed, 77);
-		Ore.Reserve(TileCount);
-		for (int32 Index = 0; Index < TileCount; ++Index)
-		{
-			Ore.Add(0);
-		}
-		for (int32 Deposit = 0; Deposit < DepositCount; ++Deposit)
-		{
-			const int32 CenterX = static_cast<int32>(Rng.NextBounded(Width));
-			const int32 CenterY = static_cast<int32>(Rng.NextBounded(Height));
-			for (int32 OffsetY = -DepositRadius; OffsetY <= DepositRadius; ++OffsetY)
-			{
-				for (int32 OffsetX = -DepositRadius; OffsetX <= DepositRadius; ++OffsetX)
-				{
-					const int32 Distance = (OffsetX < 0 ? -OffsetX : OffsetX) + (OffsetY < 0 ? -OffsetY : OffsetY);
-					if (Distance <= DepositRadius && InBounds(CenterX + OffsetX, CenterY + OffsetY))
-					{
-						Ore[IndexOf(CenterX + OffsetX, CenterY + OffsetY)] = 1;
-					}
-				}
-			}
-		}
-		TerrainHash = HashTerrain(Ore);
 		EntityHash.Reset(0);
 	}
 
 	FTile FFactorySimulation::GetTile(int32 X, int32 Y, int32 Level) const
 	{
 		FTile Tile;
-		Tile.Ore = Ore[IndexOf(X, Y)];
+		Tile.Ore = Terrain.ResourceAt(X, Y);
 		const EntitySlot Slot = SlotAt(X, Y, Level);
 		if (Slot >= 0)
 		{
@@ -200,8 +185,10 @@ namespace DFSim
 		Out.WriteU32(static_cast<uint32>(Entities.Num()));
 		for (GridCell Cell = 0; Cell < TileCount; ++Cell)
 		{
-			Out.WriteU8(Ore[Cell]);
+			Out.WriteU8(Terrain.Resources[Cell]);
 		}
+		// The ground (heights and kinds) is not in a save, only which it is
+		Out.WriteU64(Terrain.HashGround());
 		// A pack is named by its position among the packs of the content, which the content hash fixes, so it takes a byte and not eight
 		const TArray<PackId> Packs = Content.Packs();
 		const auto PackByte = [&Packs](PackId Pack) {
@@ -267,15 +254,20 @@ namespace DFSim
 		{
 			return false;
 		}
-		TArray<uint8> LoadedOre;
-		LoadedOre.Reserve(TileCount);
+		TArray<uint8> LoadedResources;
+		LoadedResources.Reserve(TileCount);
 		for (GridCell Cell = 0; Cell < TileCount; ++Cell)
 		{
-			LoadedOre.Add(In.ReadU8());
-			if (In.bFailed || LoadedOre[Cell] > 1)
+			LoadedResources.Add(In.ReadU8());
+			if (In.bFailed || LoadedResources[Cell] > 1)
 			{
 				return false;
 			}
+		}
+		// A world is loaded only onto the ground it was made on
+		if (In.ReadU64() != Terrain.HashGround() || In.bFailed)
+		{
+			return false;
 		}
 		FEntities Loaded;
 		FChunkIndex LoadedChunks;
@@ -315,7 +307,7 @@ namespace DFSim
 				bItemsKnown = bItemsKnown && (StackId == 0 || Stack.Item != 0);
 			}
 			Loaded.Progress[Slot] = In.ReadU8();
-			if (In.bFailed || !bItemsKnown || (SavedId != 0 && Header.Kind == 0) || !IsConsistent(Loaded, Slot, LoadedOre))
+			if (In.bFailed || !bItemsKnown || (SavedId != 0 && Header.Kind == 0) || !IsConsistent(Loaded, Slot, LoadedResources))
 			{
 				return false;
 			}
@@ -336,9 +328,10 @@ namespace DFSim
 		// Every structure above the ground stands on a surface, which is now in the index with the rest
 		for (EntitySlot Slot = 0; Slot < static_cast<EntitySlot>(SlotCount); ++Slot)
 		{
-			if (Loaded.Headers[Slot].Kind != 0 && Loaded.Headers[Slot].Level > 0)
+			const FCellBox Standing = Loaded.Headers[Slot].Kind != 0 ? BoxOfHeader(Loaded.Headers[Slot]) : FCellBox();
+			if (Loaded.Headers[Slot].Kind != 0 && GroundLevelOf(Standing) != Loaded.Headers[Slot].Level)
 			{
-				const EntitySlot Support = FindSupport(LoadedChunks, Loaded, BoxOfHeader(Loaded.Headers[Slot]));
+				const EntitySlot Support = FindSupport(LoadedChunks, Loaded, Standing);
 				if (Support < 0)
 				{
 					return false;
@@ -378,7 +371,6 @@ namespace DFSim
 		Mined = LoadedMined;
 		Delivered = LoadedDelivered;
 		Produced = LoadedProduced;
-		Ore = LoadedOre;
 		Entities = Loaded;
 		Chunks = MoveTemp(LoadedChunks);
 		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
@@ -388,7 +380,8 @@ namespace DFSim
 				Relink(Slot);
 			}
 		}
-		TerrainHash = HashTerrain(Ore);
+		Terrain.Resources = LoadedResources;
+		TerrainHash = Terrain.Hash();
 		EntityHash.Reset(Entities.Num());
 		return true;
 	}
@@ -444,16 +437,6 @@ namespace DFSim
 		return Hash;
 	}
 
-	uint64 FFactorySimulation::HashTerrain(const TArray<uint8>& Terrain)
-	{
-		FStateHasher Hasher;
-		for (GridCell Cell = 0; Cell < Terrain.Num(); ++Cell)
-		{
-			Hasher.AddU8(Terrain[Cell]);
-		}
-		return Hasher.Finish();
-	}
-
 	uint64 FFactorySimulation::HashSlot(EntitySlot Slot) const
 	{
 		const FEntityHeader& Header = Entities.Headers[Slot];
@@ -474,7 +457,7 @@ namespace DFSim
 		Prefetch(&Entities.Progress[Slot]);
 	}
 
-	bool FFactorySimulation::IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Terrain) const
+	bool FFactorySimulation::IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Resources) const
 	{
 		const FEntityHeader& Header = Loaded.Headers[Slot];
 		if (Header.Direction >= static_cast<uint8>(EDirection::Count))
@@ -516,17 +499,22 @@ namespace DFSim
 		{
 			return false;
 		}
-		// The box is on the map and under the build height, and a kind that needs ore is on the ground and has it under every cell
+		// The box is on the map and under the build height. One on the ground (at the level of the flat ground under it) is on ground that can be built on, and a kind
+		// that needs ore has it under every cell; any other is above the ground, which a kind that needs ore is not.
 		const FCellBox Box = BoxOfHeader(Header);
-		if (!FitsGrid(Box) || Header.Level + Box.Height > MaxLevels || (Header.Level > 0 && Def->bRequiresOre))
+		if (!FitsGrid(Box) || Header.Level + Box.Height > MaxLevels)
 		{
 			return false;
 		}
-		for (int32 Y = Box.Corner.Y; Def->bRequiresOre && Y < Box.Corner.Y + Box.Depth; ++Y)
+		if (GroundLevelOf(Box) != Header.Level)
+		{
+			return !Def->bRequiresOre;
+		}
+		for (int32 Y = Box.Corner.Y; Y < Box.Corner.Y + Box.Depth; ++Y)
 		{
 			for (int32 X = Box.Corner.X; X < Box.Corner.X + Box.Width; ++X)
 			{
-				if (Terrain[IndexOf(X, Y)] != 1)
+				if (Terrain.KindAt(X, Y) != static_cast<uint8>(EGroundKind::Buildable) || (Def->bRequiresOre && Resources[IndexOf(X, Y)] != 1))
 				{
 					return false;
 				}
@@ -617,24 +605,30 @@ namespace DFSim
 		{
 			return EFactoryResult::Occupied;
 		}
-		if (Level > 0)
+		const int32 Ground = GroundLevelOf(Box);
+		if (Level != Ground)
 		{
-			// Ore is the ground's: above it a structure stands on a surface that takes its whole footprint
+			// Above the ground a structure stands on a surface that takes its whole footprint, and ore is the ground's. A footprint with a step in it, at the level of
+			// its lowest point, is a footprint on the ground that is not flat.
 			if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre || FindSupport(Chunks, Entities, Box) < 0)
 			{
-				return EFactoryResult::Unsupported;
+				return Ground < 0 && Level == Terrain.LowestHeight(X, Y, Box.Width, Box.Depth) ? EFactoryResult::NotFlat : EFactoryResult::Unsupported;
 			}
+			return EFactoryResult::Done;
 		}
-		else if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre)
+		// On the ground: every cell of the footprint is ground that can be built on, and has ore if the kind needs it
+		const bool bNeedsOre = Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre;
+		for (int32 CellY = Y; CellY < Y + Box.Depth; ++CellY)
 		{
-			for (int32 CellY = Y; CellY < Y + Box.Depth; ++CellY)
+			for (int32 CellX = X; CellX < X + Box.Width; ++CellX)
 			{
-				for (int32 CellX = X; CellX < X + Box.Width; ++CellX)
+				if (Terrain.KindAt(CellX, CellY) != static_cast<uint8>(EGroundKind::Buildable))
 				{
-					if (Ore[IndexOf(CellX, CellY)] == 0)
-					{
-						return EFactoryResult::NeedsOre;
-					}
+					return EFactoryResult::Unbuildable;
+				}
+				if (bNeedsOre && Terrain.ResourceAt(CellX, CellY) == 0)
+				{
+					return EFactoryResult::NeedsOre;
 				}
 			}
 		}
@@ -654,7 +648,7 @@ namespace DFSim
 			return Checked;
 		}
 		const FCellBox Box = BoxFor(Command.Args[0], Command.Args[1], Command.Args[2], Direction, Level);
-		const EntitySlot Support = FindSupport(Chunks, Entities, Box);
+		const EntitySlot Support = GroundLevelOf(Box) == Level ? -1 : FindSupport(Chunks, Entities, Box);
 		const EntitySlot Slot = Allocate();
 		FEntityHeader& Header = Entities.Headers[Slot];
 		Header.Cell = IndexOf(Command.Args[0], Command.Args[1]);

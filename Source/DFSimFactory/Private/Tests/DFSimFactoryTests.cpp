@@ -73,7 +73,7 @@ namespace DFSim::Tests
 	constexpr int32 FreeHeadAt = ContentHashAt + 8;
 	constexpr int32 SlotCountAt = FreeHeadAt + 4;
 	constexpr int32 TerrainAt = SlotCountAt + 4;
-	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
+	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount + 8; // the ore, then the hash of the ground (heights and kinds)
 	constexpr int32 StackCount = 8;
 	constexpr int32 StackBytes = 1 + 2 + 2;
 	constexpr int32 SlotSize = 4 + 4 + 4 + 1 + 2 + 1 + 2 + 2 + StackCount * StackBytes + 1;
@@ -362,6 +362,11 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 		TArray<uint8> Bad = Good;
 		Bad[TerrainAt + 0] = 2; // ore that is neither
 		ExpectRefused(TEXT("Odd terrain"), Bad);
+	}
+	{
+		TArray<uint8> Bad = Good;
+		Bad[TerrainAt + FFactorySimulation::TileCount] ^= 1; // the hash of another ground
+		ExpectRefused(TEXT("Another ground"), Bad);
 	}
 
 	// A fresh world has no slots, so any slot can be added to its save in the odd states from there

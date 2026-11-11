@@ -12,6 +12,7 @@ The game itself: the world, the rules of building and the flow of items. It is a
 - [The chunk index](#the-chunk-index)
 - [Boxes and ports](#boxes-and-ports)
 - [Levels and surfaces](#levels-and-surfaces)
+- [Terrain](#terrain)
 - [Entities](#entities)
 - [Hash, save and load](#hash-save-and-load)
 - [Running it](#running-it)
@@ -26,7 +27,7 @@ What a structure is and does comes from data, not code: a table of items, a tabl
 ## The world and its commands
 
 - **Grid.** `Width` by `Height` cells, addressed by column and row, all integers, so there is nothing to round.
-- **Terrain.** One value per cell: whether there is ore under it. It is laid out from the seed as a few diamond-shaped deposits and never changes.
+- **Terrain.** Baked data, `FTerrain` (see [Terrain](#terrain)): a height for every lattice point, the kind of ground of every cell and its resource (ore). A world made from a seed takes the generated terrain the prototype always had (flat, buildable, a few diamond-shaped deposits); a world can also be made on a given terrain.
 - **Structures.** Everything that stands on the grid is an entity (see [Entities](#entities)): a belt, miner, furnace, assembler or chest, with the way it faces and the player who built it. Each fills a box of whole cells (see [Boxes](#boxes-and-ports)), one cell for every kind of the base content.
 - **Commands.** `EFactoryCommand` has two: `Place` (X, Y, kind, direction; X and Y are the lowest column and row of the structure's box) and `Remove` (X, Y; any cell of the structure takes all of it down). They run in the order the lockstep layer agreed on, and every tick advances the clock, with commands or without.
 
@@ -219,6 +220,18 @@ A structure stands on the ground or on the surface of another one ([Stacking](re
 - **Not built.** What a view or a bot shows or does of levels (the scene draws the ground level only, and nothing but the commands tests send puts a structure above it), conduits that hang by their connections rather than standing, inclines and vertical conveyors, surfaces with tags and positions (sockets), fills and the baked terrain's heights, and removing a connected group from anywhere in it ([Stacking](requirements.md#stacking)). The kind's `bSurface` is not in the Data Assets, the compiler or the mod bundle yet.
 - **Tests.** `DFSim.Factory.Stacking.Content` (a surface is hashed, the base has none), `.Place` (on the floor wherever the footprint is over it, past its edge, over nothing, a level too high, on a kind with no surface, on the same cell, on the ground where a floor is, ore kinds, half on half off, the build height, a facing that is none, a platform two levels tall that what stands on it stands on the top of, and the check agreeing with the command), `.Remove` (a structure with others on it is kept, from below and from the far cell, and comes down once they are, the slots reused clean), `.Link` (a belt on the floor delivers to a chest on the floor and not to the one above or below, one on the ground delivers to the floor, the chest taken down and built again) and `.Save` (a world with stacks round-trips and plays on the same, and a chest above nothing or inside the floor is refused).
 
+## Terrain
+
+The ground under the world is data, as [Terrain](requirements.md#terrain) says, and not something the simulation makes or edits.
+
+- **Three layers** (`FactoryTerrain.h`) over a map of `Width` by `Depth` cells: a height in levels for every point of the lattice the cells sit on, `(Width + 1) x (Depth + 1)` points; the kind of ground of every cell (`EGroundKind`: buildable or blocked); and the resource of every cell (0 or 1, ore). `IsValid` checks the sizes, heights from 0 to under `MaxLevels`, kinds and resources.
+- **`FTerrain::MakeGenerated(Seed, ...)`** is what the world was before terrain was data: flat, buildable, and the same diamonds of ore for the same seed. The constructor with no terrain makes it, so the shipped game and every test that does not care behave as they did. A real map is baked, not made; a constructor takes one: `FFactorySimulation(Seed, Content, Terrain)`.
+- **Bytes.** `Save` and `Load` write and read a terrain (a magic number, a version, the size, each layer), and `Load` refuses bytes that are cut short, have bytes after the end, are another file, give a size that is not 1 to `MaxSide` (4096) or whose size is not the bytes there are, or hold a height, kind or resource that is none. It leaves nothing when it refuses.
+- **The ground rule.** A structure is on the ground when the level of its box is the level of the ground under its footprint, and that is a level only if the footprint is flat: every lattice point of every cell it covers has the same height (`FlatHeight`). Then every cell must be ground that can be built on (`Unbuildable` if not) and a kind that needs ore needs it under every cell (`NeedsOre`). A footprint with a step in it is `NotFlat` at the level of its lowest point and otherwise `Unsupported`, as is any level that is not the ground's and has no surface under the footprint: on a hill the command names the level of the ground it means, as it names the level of a surface, so level 0 is under the ground of a plateau at level 2.
+- **Save.** The resources are in a save as they stand (a deposit's remains are state, and a load puts them back), and the heights and kinds as a hash of the ground (`HashGround`): a world loads only onto the ground it was made on. The hash of the world has the hash of the whole terrain, computed when the world is made or loaded. The simulation version went up to 14.
+- **Not built.** The editor step that bakes it from the Landscape (the Landscape's vertices sampled on the lattice, the ground kinds and the deposits from authored layers), a terrain asset and the exchange of its hash when a session connects, interpolating on the Landscape's triangles, fills (terraforming as a structure), the view drawing heights (the scene draws every cell at level 0) and a size other than the 32 by 32 of the prototype.
+- **Tests.** `DFSim.Factory.Terrain.Data` (flat and flat-on-a-hill footprints, the generated terrain is the world's, every layer hashed and the resources not part of the ground's hash, a round trip of the bytes and every way they are refused), `.Place` (blocked ground under a cell and under one cell of a box, a plateau at level 2 with the level named, under it refused, a box over its edge is not flat, a floor on it and a chest on that, ore) and `.Save` (a world on a hill loads onto the same hill, and not onto flat ground or ground with another kind in it, and other resources take the saved ones).
+
 ## Entities
 
 Every structure is an entity, in the layout the [requirements](requirements.md) describe, on the grid for now.
@@ -235,21 +248,22 @@ Every structure is an entity, in the layout the [requirements](requirements.md) 
 
 ### Hash
 
-The hash of the world is the counters, the hash of the content, the terrain, the head of the free list and the sum of a hash of each slot. Free slots count too, since their generation and place on the free list are state.
+The hash of the world is the counters, the hash of the content, the hash of the terrain, the head of the free list and the sum of a hash of each slot. Free slots count too, since their generation and place on the free list are state.
 
 - It is kept up to date as slots change: every write to a slot marks it, and `Hash()` hashes the marked slots only, growing the cache when a slot is appended (see [Hashing a state](determinism.md#hashing-a-state)).
-- The terrain is hashed once, when the world is made or loaded.
+- The terrain is hashed once, when the world is made or loaded (see [Terrain](#terrain)).
 - `HashFromScratch()` computes the same value over every slot. The test `DFSim.Factory.Hash` checks the two after every tick of random games, of a line that smelts and delivers, of a loaded save and of an injected item. A new write to a slot that does not mark it fails that test.
 - The hash cache lives in a mutable member, so two calls to `Hash()` must not overlap on different threads.
 
 ### Save and load
 
-Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the terrain and every slot, each kind and item by its permanent id (pack position and number). One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
+Everything is saved, hashed and snapshotted: the counters, the hash of the content, the free list head, the resources of the terrain and the hash of its ground, and every slot, each kind and item by its permanent id (pack position and number). One state has one byte sequence. When the layout, the rules or the format change, `FFactorySimulation::Version` goes up.
 
 `Load` rejects a state that could not have been saved:
 
 - **Content:** made with other content, kinds or items the content does not have.
-- **Slots:** a miner on bare ground, an unknown direction, a free slot with an owner, a facing or anything in it, two structures on a cell, a cell off the map, more slots than cells.
+- **Terrain:** ore that is not 0 or 1, and ground (heights and kinds) that is not the world's.
+- **Slots:** a miner on bare ground, a structure on ground that cannot be built on or whose box has a step under it, an unknown direction, a free slot with an owner, a facing or anything in it, two structures on a cell, a cell off the map, more slots than cells.
 - **Stacks:** a stack over its limit, a stack of no item with some in it or of an item with none, an input stack of an item the machine does not take, an output stack of an item it does not make, a stack a machine does not have.
 - **Work:** a batch in a machine that does no work, or past its length.
 - **Free list:** one that loops, runs off the slots, holds a taken slot or leaves a free one out.

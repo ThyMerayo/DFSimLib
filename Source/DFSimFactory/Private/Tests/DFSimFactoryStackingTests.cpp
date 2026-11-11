@@ -238,7 +238,7 @@ bool FDFSimStackingSaveTest::RunTest(const FString& Parameters)
 
 	// A level is part of the state: moved, the chest of slot 1 floats above nothing, or lands inside the floor, and the world is refused. The slot is at its place in
 	// the bytes: the counters and the terrain, then the bytes of each slot before it
-	const int32 Header = 60 + FFactorySimulation::TileCount;
+	const int32 Header = 60 + FFactorySimulation::TileCount + 8;
 	const int32 SlotBytes = 21 + 5 * Content.MaxStacks();
 	const int32 LevelAt = Header + 1 * SlotBytes + 18;
 	for (const uint8 Moved : { static_cast<uint8>(3), static_cast<uint8>(0) })
