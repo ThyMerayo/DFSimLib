@@ -16,7 +16,7 @@ namespace DFSim
 	{
 		// "DFRP" read as little-endian bytes
 		static constexpr uint32 Magic = 0x50524644;
-		static constexpr uint32 FormatVersion = 2;
+		static constexpr uint32 FormatVersion = 3;
 
 		// A replay lists at most this many packs, and a reader refuses more
 		static constexpr uint32 MaxContentPacks = 255;
@@ -24,6 +24,9 @@ namespace DFSim
 		// Identifies the simulation rules the replay was recorded with; the caller decides what is compatible
 		uint32 SimVersion = 0;
 		uint64 Seed = 0;
+
+		// The id of the world the game was recorded in (ISimulation::GetWorldId), 0 for the one the seed makes
+		uint64 WorldId = 0;
 		uint32 TickCount = 0;
 		uint32 ChecksumInterval = 1;
 

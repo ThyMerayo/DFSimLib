@@ -19,10 +19,11 @@ namespace DFSim
 	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent)
 		: FFactorySimulation(Seed, InContent, FTerrain::MakeGenerated(Seed, Width, Height, DepositCount, DepositRadius))
 	{
+		WorldId = 0;
 	}
 
 	FFactorySimulation::FFactorySimulation(uint64 Seed, const FContent& InContent, const FTerrain& InTerrain)
-		: Content(InContent), ContentHash(InContent.Hash()), Stride(InContent.MaxStacks()), Terrain(InTerrain), TerrainHash(InTerrain.Hash())
+		: Content(InContent), ContentHash(InContent.Hash()), Stride(InContent.MaxStacks()), Terrain(InTerrain), TerrainHash(InTerrain.Hash()), WorldId(InTerrain.Hash())
 	{
 		check(Terrain.IsValid() && Terrain.Width == Width && Terrain.Depth == Height);
 		Rng.Seed(Seed, 77);

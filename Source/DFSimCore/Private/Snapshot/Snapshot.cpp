@@ -11,6 +11,7 @@ namespace DFSim
 		Result.Tick = Sim.GetTick();
 		Result.Hash = Sim.Hash();
 		Sim.GetContentPacks(Result.ContentPacks);
+		Result.WorldId = Sim.GetWorldId();
 		FByteWriter Writer;
 		Sim.Save(Writer);
 		Result.State = Writer.Bytes;
@@ -20,6 +21,10 @@ namespace DFSim
 	bool FSnapshot::Restore(ISimulation& Sim, uint32 ExpectedSimVersion) const
 	{
 		if (SimVersion != ExpectedSimVersion)
+		{
+			return false;
+		}
+		if (Sim.GetWorldId() != WorldId)
 		{
 			return false;
 		}
@@ -51,6 +56,7 @@ namespace DFSim
 		Out.WriteU32(SimVersion);
 		Out.WriteU32(Tick);
 		Out.WriteU64(Hash);
+		Out.WriteU64(WorldId);
 		Out.WriteU32(static_cast<uint32>(ContentPacks.Num()));
 		for (int32 Index = 0; Index < ContentPacks.Num(); ++Index)
 		{
@@ -73,6 +79,7 @@ namespace DFSim
 		Result.SimVersion = In.ReadU32();
 		Result.Tick = In.ReadU32();
 		Result.Hash = In.ReadU64();
+		Result.WorldId = In.ReadU64();
 		const uint32 PackCount = In.ReadU32();
 		if (In.bFailed || PackCount > MaxContentPacks || static_cast<uint64>(PackCount) * 8 + 4 > static_cast<uint64>(In.Remaining()))
 		{

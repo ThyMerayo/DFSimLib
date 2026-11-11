@@ -263,6 +263,9 @@ namespace DFSim
 		// The packs of the mods the content comes from, ascending: every pack the content has but the base game's
 		void GetContentPacks(TArray<uint64>& Out) const override;
 
+		// The hash of the terrain when the world was given one, 0 for the terrain the seed makes (see ISimulation::GetWorldId)
+		[[nodiscard]] uint64 GetWorldId() const override { return WorldId; }
+
 	private:
 		// All the slots: the header of each, and for each part of the state the array of what a machine keeps in it, all indexed by slot (a slot with no machine
 		// keeps it zero), except Stacks, which has Stride entries per slot: the input stacks of a machine and then its output stacks. Targets is derived: the
@@ -391,6 +394,9 @@ namespace DFSim
 		FChunkIndex Chunks;
 		FEntities Entities;
 		uint64 TerrainHash = 0;
+
+		// 0 when the terrain is the generated one, else its hash
+		uint64 WorldId = 0;
 		// The sum of the slots' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a slot marks it.
 		mutable FIncrementalHash EntityHash;
 		FPcg32 Rng;

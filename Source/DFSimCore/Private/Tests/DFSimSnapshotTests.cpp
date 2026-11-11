@@ -62,8 +62,8 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 	Snapshot.Write(Writer);
 	TestEqual(TEXT("Serialized size"), Writer.Bytes.Num(), FSnapshot::HeaderSize + Snapshot.State.Num());
 
-	// "DFSN", version 2, sim version, tick 123, then the hash, the pack count and the size, little endian
-	const uint8 Expected[] = { 'D', 'F', 'S', 'N', 2, 0, 0, 0, uint8(FToySim::Version), 0, 0, 0, 123, 0, 0, 0 };
+	// "DFSN", version 3, sim version, tick 123, then the hash, the world id, the pack count and the size, little endian
+	const uint8 Expected[] = { 'D', 'F', 'S', 'N', 3, 0, 0, 0, uint8(FToySim::Version), 0, 0, 0, 123, 0, 0, 0 };
 	for (int32 Index = 0; Index < int32(UE_ARRAY_COUNT(Expected)); ++Index)
 	{
 		TestEqual(*FString::Printf(TEXT("Header byte %d"), Index), int32(Writer.Bytes[Index]), int32(Expected[Index]));
@@ -74,8 +74,9 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 		StoredHash = (StoredHash << 8) | Writer.Bytes[16 + Index];
 	}
 	TestEqual(TEXT("Stored hash"), StoredHash, Snapshot.Hash);
-	TestEqual(TEXT("No packs"), int32(Writer.Bytes[24]), 0);
-	TestEqual(TEXT("Stored size"), int32(Writer.Bytes[28]) | (int32(Writer.Bytes[29]) << 8), Snapshot.State.Num());
+	TestEqual(TEXT("The seed's world"), int32(Writer.Bytes[24]) | int32(Writer.Bytes[31]), 0);
+	TestEqual(TEXT("No packs"), int32(Writer.Bytes[32]), 0);
+	TestEqual(TEXT("Stored size"), int32(Writer.Bytes[36]) | (int32(Writer.Bytes[37]) << 8), Snapshot.State.Num());
 
 	FByteReader Reader(Writer.Bytes);
 	FSnapshot Loaded;
@@ -104,17 +105,17 @@ bool FDFSimSnapshotFormatTest::RunTest(const FString& Parameters)
 		return FSnapshot::Read(Bad, Untouched);
 	};
 	TestFalse(TEXT("Wrong magic"), Corrupted(0, 'X'));
-	TestFalse(TEXT("Wrong format version"), Corrupted(4, 3));
-	TestFalse(TEXT("Size smaller than the bytes there are"), Corrupted(28, uint8(Snapshot.State.Num() - 1)));
-	TestFalse(TEXT("Size bigger than the bytes there are"), Corrupted(29, 9));
+	TestFalse(TEXT("Wrong format version"), Corrupted(4, 4));
+	TestFalse(TEXT("Size smaller than the bytes there are"), Corrupted(36, uint8(Snapshot.State.Num() - 1)));
+	TestFalse(TEXT("Size bigger than the bytes there are"), Corrupted(37, 9));
 	TestEqual(TEXT("The output is untouched"), Untouched.Tick, 0u);
 
 	// A state announced beyond the limit is refused before anything is allocated
 	TArray<uint8> Huge = Writer.Bytes;
-	Huge[28] = 0xff;
-	Huge[29] = 0xff;
-	Huge[30] = 0xff;
-	Huge[31] = 0xff;
+	Huge[36] = 0xff;
+	Huge[37] = 0xff;
+	Huge[38] = 0xff;
+	Huge[39] = 0xff;
 	FByteReader HugeReader(Huge);
 	TestFalse(TEXT("A 4 GB state"), FSnapshot::Read(HugeReader, Untouched));
 	return true;
@@ -275,8 +276,8 @@ bool FDFSimSnapshotPacksTest::RunTest(const FString& Parameters)
 	Bad.ContentPacks = { 5, 5 };
 	TestTrue(TEXT("A pack twice is refused"), Refused(Bad));
 	TArray<uint8> Huge = Writer.Bytes;
-	Huge[24] = 0xff;
-	Huge[25] = 0xff;
+	Huge[32] = 0xff;
+	Huge[33] = 0xff;
 	FByteReader HugeReader(Huge);
 	TestFalse(TEXT("A count the bytes cannot hold is refused"), FSnapshot::Read(HugeReader, Untouched));
 

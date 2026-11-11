@@ -37,5 +37,9 @@ namespace DFSim
 		// Appends the pack ids of the mods the simulation's content comes from (the base game is not listed), in ascending order, which is what a snapshot and a
 		// replay record so that a loader can find the content before it makes a simulation. A simulation with no content of its own adds none.
 		virtual void GetContentPacks(TArray<uint64>& Out) const = 0;
+
+		// The id of the world the simulation runs in when that is more than its seed: what a snapshot and a replay record so that a loader can find the world before it
+		// makes a simulation. 0, the default, is a world that the seed makes.
+		virtual uint64 GetWorldId() const { return 0; }
 	};
 } // namespace DFSim

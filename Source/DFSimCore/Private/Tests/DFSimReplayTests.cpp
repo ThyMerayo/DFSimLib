@@ -66,8 +66,8 @@ bool FDFSimReplayGoldenTest::RunTest(const FString& Parameters)
 
 	const TArray<uint8> Bytes = DFSim::Tests::Serialize(Replay);
 	TestEqual(TEXT("Command count"), Replay.Commands.Num(), 2978);
-	TestEqual(TEXT("Serialized size"), Bytes.Num(), 71544);
-	TestTrue(TEXT("Serialized bytes hash"), DFSim::Tests::HashBytes(Bytes) == 0xf0177667a935c73cULL);
+	TestEqual(TEXT("Serialized size"), Bytes.Num(), 71552);
+	TestTrue(TEXT("Serialized bytes hash"), DFSim::Tests::HashBytes(Bytes) == 0x4819c12597b2cdd9ULL);
 	return true;
 }
 

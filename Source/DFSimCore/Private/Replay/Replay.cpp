@@ -10,6 +10,7 @@ namespace DFSim
 		Out.WriteU32(FormatVersion);
 		Out.WriteU32(SimVersion);
 		Out.WriteU64(Seed);
+		Out.WriteU64(WorldId);
 		Out.WriteU32(TickCount);
 		Out.WriteU32(ChecksumInterval);
 
@@ -41,6 +42,7 @@ namespace DFSim
 		}
 		Result.SimVersion = In.ReadU32();
 		Result.Seed = In.ReadU64();
+		Result.WorldId = In.ReadU64();
 		Result.TickCount = In.ReadU32();
 		Result.ChecksumInterval = In.ReadU32();
 		if (In.bFailed || Result.ChecksumInterval == 0)
