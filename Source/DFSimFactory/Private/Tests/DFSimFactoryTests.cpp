@@ -66,7 +66,7 @@ namespace DFSim::Tests
 	}
 
 	// The layout of a save: tick 4, state 8, inc 8, six counters 24, the hash of the content 8, the head of the free list 4, the number of slots 4; then the
-	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the kind (the pack 1, the id 2), direction, owner 2,
+	// terrain, one byte per cell, and the slots, each of SlotSize bytes: generation 4, cell 4, next free 4, the kind (the pack 1, the id 2), direction, owner 2, level 2,
 	// the stacks (the pack 1, the id of the item 2 and how many 2, StackCount of them: the most stacks the base content's machines have), progress. The offsets
 	// below point at an id, with its pack byte just before it.
 	constexpr int32 ContentHashAt = 4 + 8 + 8 + 24;
@@ -76,13 +76,14 @@ namespace DFSim::Tests
 	constexpr int32 SlotsAt = TerrainAt + FFactorySimulation::TileCount;
 	constexpr int32 StackCount = 8;
 	constexpr int32 StackBytes = 1 + 2 + 2;
-	constexpr int32 SlotSize = 4 + 4 + 4 + 1 + 2 + 1 + 2 + StackCount * StackBytes + 1;
+	constexpr int32 SlotSize = 4 + 4 + 4 + 1 + 2 + 1 + 2 + 2 + StackCount * StackBytes + 1;
 	constexpr int32 CellAt = 4;
 	constexpr int32 NextFreeAt = 8;
 	constexpr int32 KindAt = 13;
 	constexpr int32 DirectionAt = 15;
 	constexpr int32 OwnerAt = 16;
-	constexpr int32 StacksAt = 19;
+	constexpr int32 LevelAt = 18;
+	constexpr int32 StacksAt = 21;
 	constexpr int32 ProgressAt = StacksAt - 1 + StackCount * StackBytes;
 
 	// The first stack of a belt or a furnace takes items in; a furnace's second holds what it makes

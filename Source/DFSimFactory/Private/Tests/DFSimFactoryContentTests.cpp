@@ -271,7 +271,7 @@ namespace DFSim::Tests::ContentTests
 	// the packs of the content.
 	constexpr int32 FirstSlotAt = 4 + 8 + 8 + 24 + 8 + 4 + 4 + FFactorySimulation::TileCount;
 	constexpr int32 KindOffset = 13;
-	constexpr int32 FirstStackOffset = 19;
+	constexpr int32 FirstStackOffset = 21;
 } // namespace DFSim::Tests::ContentTests
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryContentTest, "DFSim.Factory.Content", DFSIM_CONTENT_TEST_FLAGS)
