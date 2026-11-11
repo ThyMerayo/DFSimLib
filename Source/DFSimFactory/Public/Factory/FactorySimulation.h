@@ -6,6 +6,7 @@
 
 #include "Factory/FactoryChunks.h"
 #include "Factory/FactoryContent.h"
+#include "Factory/FactoryTerrain.h"
 #include "Factory/FactoryTypes.h"
 #include "Hash/IncrementalHash.h"
 #include "Hash/StateHasher.h"
@@ -53,7 +54,11 @@ namespace DFSim
 		// A structure above the ground with no surface under all of its footprint to stand on (or one that needs ore, which is the ground's)
 		Unsupported,
 		// A removal of a structure that others stand on
-		HasChildren
+		HasChildren,
+		// A structure on the ground over a cell whose ground cannot be built on
+		Unbuildable,
+		// A structure on the ground over a footprint with a step in it
+		NotFlat
 	};
 
 	// What is on one square of the world, put together from the terrain and the structure standing there; a copy, for looking at the world. The simulation does
@@ -149,7 +154,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 13;
+		static constexpr uint32 Version = 14;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -160,6 +165,13 @@ namespace DFSim
 
 		// The content must be valid (FContent::Validate): the simulation relies on it and does not check it again
 		explicit FFactorySimulation(uint64 Seed, const FContent& InContent = FContent::MakeBase());
+
+		// A world on baked terrain (see FTerrain), which must be valid and as big as the grid. The seed is for the generator of the simulation's own state; the terrain is
+		// not made from it.
+		FFactorySimulation(uint64 Seed, const FContent& InContent, const FTerrain& InTerrain);
+
+		// The terrain, which never changes
+		[[nodiscard]] const FTerrain& GetTerrain() const { return Terrain; }
 
 		[[nodiscard]] static bool InBounds(int32 X, int32 Y) { return X >= 0 && X < Width && Y >= 0 && Y < Height; }
 
@@ -285,9 +297,6 @@ namespace DFSim
 		// The hash of the stacks of a slot, two to a word
 		[[nodiscard]] uint64 HashStacks(EntitySlot Slot) const;
 
-		// The terrain never changes after the world is made or loaded, so it is hashed then and not at every call
-		[[nodiscard]] static uint64 HashTerrain(const TArray<uint8>& Terrain);
-
 		// The hash of one slot and which it is: every field, free slots too (their generation and the free list are state), packed into four words and mixed
 		// with three wide multiplies
 		[[nodiscard]] uint64 HashSlot(EntitySlot Slot) const;
@@ -299,7 +308,11 @@ namespace DFSim
 		// the free list, and holds known values only: stacks that are empty or hold an item up to their limit, the stacks of a recipe's lines only of the item of
 		// their line, none beyond the machine's own, a batch only in a machine that works and within its length, and a kind that
 		// needs ore only on ore, so that one state has exactly one set of bytes.
-		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Terrain) const;
+		[[nodiscard]] bool IsConsistent(const FEntities& Loaded, EntitySlot Slot, const TArray<uint8>& Resources) const;
+
+		// The level of the ground under a box's footprint, or -1 when it has a step in it (see FTerrain::FlatHeight). A structure whose box is at that level stands on the
+		// ground, and any other above the ground on a surface.
+		[[nodiscard]] int32 GroundLevelOf(const FCellBox& Box) const { return Terrain.FlatHeight(Box.Corner.X, Box.Corner.Y, Box.Width, Box.Depth); }
 
 		EFactoryResult Place(const FCommand& Command);
 
@@ -372,8 +385,8 @@ namespace DFSim
 		uint64 ContentHash = 0;
 		// How many stacks each slot keeps room for: the most any machine of the content has
 		int32 Stride = 0;
-		// The terrain: one value per cell, 1 where there is ore
-		TArray<uint8> Ore;
+		// The terrain: heights, the kind of ground and the resource of every cell; baked, immutable, and what TerrainHash is the hash of
+		FTerrain Terrain;
 		// Which slot stands on each cell: derived from the headers, so neither saved nor hashed
 		FChunkIndex Chunks;
 		FEntities Entities;
