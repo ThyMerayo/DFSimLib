@@ -9,5 +9,6 @@ namespace DFSim
 	void FReplayRecorder::SetContentPacks(const ISimulation& Sim)
 	{
 		Sim.GetContentPacks(Replay.ContentPacks);
+		Replay.WorldId = Sim.GetWorldId();
 	}
 } // namespace DFSim

@@ -18,7 +18,7 @@ namespace DFSim
 	{
 		// "DFSN" read as little-endian bytes
 		static constexpr uint32 Magic = 0x4e534644;
-		static constexpr uint32 FormatVersion = 2;
+		static constexpr uint32 FormatVersion = 3;
 
 		// A snapshot lists at most this many packs, and a reader refuses more
 		static constexpr uint32 MaxContentPacks = 255;
@@ -26,8 +26,8 @@ namespace DFSim
 		// A reader refuses a state announced bigger than this before allocating anything
 		static constexpr uint32 MaxStateSize = 64 * 1024 * 1024;
 
-		// The header bytes: magic, format version, simulation version, tick, hash, pack count, state size. The pack ids come after the count and are not in it.
-		static constexpr int32 HeaderSize = 4 + 4 + 4 + 4 + 8 + 4 + 4;
+		// The header bytes: magic, format version, simulation version, tick, hash, pack count, state size, and the world id after the hash. The pack ids come after the count and are not in it.
+		static constexpr int32 HeaderSize = 4 + 4 + 4 + 4 + 8 + 8 + 4 + 4;
 
 		// Identifies the simulation rules the state belongs to; a state is only meaningful to the same version
 		uint32 SimVersion = 0;
@@ -41,6 +41,9 @@ namespace DFSim
 		// The pack ids of the mods the simulation's content comes from (ISimulation::GetContentPacks), so that the content can be found before the state is loaded.
 		// Restore refuses a simulation made from other packs.
 		TArray<uint64> ContentPacks;
+
+		// The simulation's GetWorldId(), so that the world can be found before the state is loaded. Restore refuses a simulation in another world.
+		uint64 WorldId = 0;
 
 		// What ISimulation::Save wrote
 		TArray<uint8> State;

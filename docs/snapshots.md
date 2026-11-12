@@ -11,7 +11,7 @@ A simulation can write its whole state and read it back: `ISimulation::Save`, `L
 
 ## The snapshot format
 
-`FSnapshot` (`Snapshot/Snapshot.h`) wraps those bytes with the simulation version, the tick, the hash the simulation had and the pack ids of the mods its content comes from (`ISimulation::GetContentPacks`; none for a simulation with no mods), which a loader needs to find before it can make a simulation to load the state into, and which `Restore` checks against the simulation. The format is explicit little-endian like the [replay's](determinism.md#replays-and-cross-platform-checks): `DFSN`, versioned, with a strict `Read` that checks the state size against the bytes left and a limit before anything is allocated.
+`FSnapshot` (`Snapshot/Snapshot.h`) wraps those bytes with the simulation version, the tick, the hash the simulation had and the pack ids of the mods its content comes from (`ISimulation::GetContentPacks`; none for a simulation with no mods), which a loader needs to find before it can make a simulation to load the state into, and which `Restore` checks against the simulation, and the id of its world (`ISimulation::GetWorldId`: the terrain's hash, 0 for the seed's), checked the same way. The format is explicit little-endian like the [replay's](determinism.md#replays-and-cross-platform-checks): `DFSN`, versioned, with a strict `Read` that checks the state size against the bytes left and a limit before anything is allocated.
 
 - `Capture(Sim, SimVersion)` takes one.
 - `Restore(FreshSim, SimVersion)` loads it into a fresh simulation and checks that it is the captured state, the same tick and the same hash, so a state that loads but differs, on whatever platform, is caught.
