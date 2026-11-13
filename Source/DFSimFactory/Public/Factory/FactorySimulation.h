@@ -211,6 +211,9 @@ namespace DFSim
 			return Id.Index >= 0 && Id.Index < Entities.Num() && Entities.Headers[Id.Index].Kind != 0 && Entities.Headers[Id.Index].Generation == Id.Generation;
 		}
 
+		// Whether a slot holds a structure (is not free), which the slot and box getters need it to
+		[[nodiscard]] bool IsTaken(EntitySlot Slot) const { return Slot >= 0 && Slot < Entities.Num() && Entities.Headers[Slot].Kind != 0; }
+
 		// How many slots there are, free or taken: slots are never given back, only reused
 		[[nodiscard]] int32 GetSlotCount() const { return Entities.Num(); }
 
