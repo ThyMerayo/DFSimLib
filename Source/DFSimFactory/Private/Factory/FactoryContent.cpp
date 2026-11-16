@@ -137,15 +137,15 @@ namespace DFSim
 		FItemDef Ore;
 		Ore.Id = static_cast<ItemId>(EItem::Ore);
 		Ore.StackSize = 100;
-		(void)Content.AddItem(Ore);
+		Content.AddItem(Ore);
 		FItemDef Plate;
 		Plate.Id = static_cast<ItemId>(EItem::Plate);
 		Plate.StackSize = 100;
-		(void)Content.AddItem(Plate);
+		Content.AddItem(Plate);
 		FItemDef Gear;
 		Gear.Id = static_cast<ItemId>(EItem::Gear);
 		Gear.StackSize = 100;
-		(void)Content.AddItem(Gear);
+		Content.AddItem(Gear);
 
 		// A miner makes an ore in 16 ticks out of nothing; a furnace makes a plate out of an ore in 32; an assembler makes a gear out of an ore and two plates
 		// in 48
@@ -222,24 +222,24 @@ namespace DFSim
 		Belt.Machine = static_cast<ParamRow>(BeltRow);
 		// A belt is a conduit: it is held by its links where nothing stands under it
 		Belt.bHanging = true;
-		(void)Content.AddKind(Belt);
+		Content.AddKind(Belt);
 		FStructureDef Miner;
 		Miner.Id = static_cast<KindId>(EBuilding::Miner);
 		Miner.bRequiresOre = true;
 		Miner.Machine = static_cast<ParamRow>(MinerRow);
-		(void)Content.AddKind(Miner);
+		Content.AddKind(Miner);
 		FStructureDef Furnace;
 		Furnace.Id = static_cast<KindId>(EBuilding::Furnace);
 		Furnace.Machine = static_cast<ParamRow>(FurnaceRow);
-		(void)Content.AddKind(Furnace);
+		Content.AddKind(Furnace);
 		FStructureDef Chest;
 		Chest.Id = static_cast<KindId>(EBuilding::Chest);
 		Chest.Machine = static_cast<ParamRow>(ChestRow);
-		(void)Content.AddKind(Chest);
+		Content.AddKind(Chest);
 		FStructureDef Assembler;
 		Assembler.Id = static_cast<KindId>(EBuilding::Assembler);
 		Assembler.Machine = static_cast<ParamRow>(AssemblerRow);
-		(void)Content.AddKind(Assembler);
+		Content.AddKind(Assembler);
 
 		// A floor does nothing: its machine holds one item and hands none on. What it is for is its surface, three cells by three and a level tall.
 		FMachineParams FloorMachine;
@@ -253,7 +253,7 @@ namespace DFSim
 		Floor.Depth = 3;
 		Floor.Height = 1;
 		Floor.bSurface = true;
-		(void)Content.AddKind(Floor);
+		Content.AddKind(Floor);
 		return Content;
 	}
 

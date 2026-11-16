@@ -122,11 +122,11 @@ namespace DFSim::Tests::ContentTests
 		FItemDef OreDef;
 		OreDef.Id = OreId;
 		OreDef.StackSize = 2;
-		(void)Content.AddItem(OreDef);
+		Content.AddItem(OreDef);
 		FItemDef PlateDef;
 		PlateDef.Id = PlateId;
 		PlateDef.StackSize = 3;
-		(void)Content.AddItem(PlateDef);
+		Content.AddItem(PlateDef);
 
 		const int32 Fast = Content.AddMachine(RelayMachine(1, 1));
 		const int32 Small = Content.AddMachine(StoreMachine(1));
@@ -141,15 +141,15 @@ namespace DFSim::Tests::ContentTests
 		const int32 Wide = Content.AddMachine(RelayMachine(1, 5));
 		const int32 Grinder = Content.AddMachine(WorkerOf(MillRow, 2, 2, 0, 0));
 
-		(void)Content.AddKind(KindOf(1, Fast));
-		(void)Content.AddKind(KindOf(2, Small));
-		(void)Content.AddKind(KindOf(3, Drill, true));
-		(void)Content.AddKind(KindOf(4, Crush));
-		(void)Content.AddKind(KindOf(5, Big));
-		(void)Content.AddKind(KindOf(SlowBeltId, Slow));
-		(void)Content.AddKind(KindOf(PairChestId, Pair));
-		(void)Content.AddKind(KindOf(9, Wide));
-		(void)Content.AddKind(KindOf(MillId, Grinder));
+		Content.AddKind(KindOf(1, Fast));
+		Content.AddKind(KindOf(2, Small));
+		Content.AddKind(KindOf(3, Drill, true));
+		Content.AddKind(KindOf(4, Crush));
+		Content.AddKind(KindOf(5, Big));
+		Content.AddKind(KindOf(SlowBeltId, Slow));
+		Content.AddKind(KindOf(PairChestId, Pair));
+		Content.AddKind(KindOf(9, Wide));
+		Content.AddKind(KindOf(MillId, Grinder));
 		return Content;
 	}
 
@@ -218,10 +218,10 @@ namespace DFSim::Tests::ContentTests
 	{
 		FItemDef Ore;
 		Ore.Id = 1;
-		(void)Content.AddItem(Ore);
+		Content.AddItem(Ore);
 		FItemDef Plate;
 		Plate.Id = 2;
-		(void)Content.AddItem(Plate);
+		Content.AddItem(Plate);
 	}
 
 	// A table of the base items, the machine given and one kind that is it
@@ -229,8 +229,8 @@ namespace DFSim::Tests::ContentTests
 	{
 		FContent Content;
 		AddBaseItems(Content);
-		(void)Content.AddMachine(Machine);
-		(void)Content.AddKind(KindOf(1, 0));
+		Content.AddMachine(Machine);
+		Content.AddKind(KindOf(1, 0));
 		return Content;
 	}
 
@@ -239,9 +239,9 @@ namespace DFSim::Tests::ContentTests
 	{
 		FContent Content;
 		AddBaseItems(Content);
-		(void)Content.AddRecipe(Recipe);
-		(void)Content.AddMachine(Machine);
-		(void)Content.AddKind(KindOf(1, 0));
+		Content.AddRecipe(Recipe);
+		Content.AddMachine(Machine);
+		Content.AddKind(KindOf(1, 0));
 		return Content;
 	}
 
@@ -379,7 +379,7 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Same items, same hash"), Other.Hash(), Same.Hash());
 		FItemDef Extra;
 		Extra.Id = 30;
-		(void)Same.AddItem(Extra);
+		Same.AddItem(Extra);
 		TestTrue(TEXT("Another item, another hash"), Other.Hash() != Same.Hash());
 	}
 
@@ -390,25 +390,25 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		FContent Content = WithMachine(StoreMachine(1));
 		FItemDef Item;
 		Item.Id = 0;
-		(void)Content.AddItem(Item);
+		Content.AddItem(Item);
 		TestEqual(TEXT("An item with id 0"), Content.Validate(), EContentError::BadItem);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
 		FItemDef Item;
 		Item.Id = 1;
-		(void)Content.AddItem(Item);
+		Content.AddItem(Item);
 		TestEqual(TEXT("An item id that goes down"), Content.Validate(), EContentError::BadItem);
 	}
 	{
 		FContent Content;
 		FItemDef Item;
 		Item.Id = 5;
-		(void)Content.AddItem(Item);
-		(void)Content.AddMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(1, 0));
+		Content.AddItem(Item);
+		Content.AddMachine(StoreMachine(1));
+		Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("An item"), Content.Validate(), EContentError::None);
-		(void)Content.AddItem(Item);
+		Content.AddItem(Item);
 		TestEqual(TEXT("The same item id twice"), Content.Validate(), EContentError::BadItem);
 	}
 	{
@@ -416,41 +416,41 @@ bool FDFSimFactoryContentTest::RunTest(const FString& Parameters)
 		FItemDef Item;
 		Item.Id = 5;
 		Item.StackSize = 0;
-		(void)Content.AddItem(Item);
-		(void)Content.AddMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(1, 0));
+		Content.AddItem(Item);
+		Content.AddMachine(StoreMachine(1));
+		Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("A stack that holds nothing"), Content.Validate(), EContentError::BadItem);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(0, 0));
+		Content.AddKind(KindOf(0, 0));
 		TestEqual(TEXT("An id of 0"), Content.Validate(), EContentError::BadId);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(1, 0));
+		Content.AddKind(KindOf(1, 0));
 		TestEqual(TEXT("The same id twice"), Content.Validate(), EContentError::IdsNotAscending);
 	}
 	{
 		FContent Content;
-		(void)Content.AddMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(0xffff, 0));
-		(void)Content.AddKind(KindOf(2, 0));
+		Content.AddMachine(StoreMachine(1));
+		Content.AddKind(KindOf(0xffff, 0));
+		Content.AddKind(KindOf(2, 0));
 		TestEqual(TEXT("Ids that go down"), Content.Validate(), EContentError::IdsNotAscending);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(2, 1)); // there is no row 1
+		Content.AddKind(KindOf(2, 1)); // there is no row 1
 		TestEqual(TEXT("A machine row that is not there"), Content.Validate(), EContentError::BadReference);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(2, -2));
+		Content.AddKind(KindOf(2, -2));
 		TestEqual(TEXT("A negative row that is not the none"), Content.Validate(), EContentError::BadReference);
 	}
 	{
 		FContent Content = WithMachine(StoreMachine(1));
-		(void)Content.AddKind(KindOf(2, -1));
+		Content.AddKind(KindOf(2, -1));
 		TestEqual(TEXT("A kind with no machine"), Content.Validate(), EContentError::NoMachine);
 	}
 
@@ -886,17 +886,17 @@ bool FDFSimFactoryContentPacksTest::RunTest(const FString& Parameters)
 		ModBelt.Pack = ModPack;
 		if (bModFirst)
 		{
-			(void)Content.AddItem(ModOre);
-			(void)Content.AddItem(BaseOre);
-			(void)Content.AddKind(ModBelt);
-			(void)Content.AddKind(BaseBelt);
+			Content.AddItem(ModOre);
+			Content.AddItem(BaseOre);
+			Content.AddKind(ModBelt);
+			Content.AddKind(BaseBelt);
 		}
 		else
 		{
-			(void)Content.AddItem(BaseOre);
-			(void)Content.AddItem(ModOre);
-			(void)Content.AddKind(BaseBelt);
-			(void)Content.AddKind(ModBelt);
+			Content.AddItem(BaseOre);
+			Content.AddItem(ModOre);
+			Content.AddKind(BaseBelt);
+			Content.AddKind(ModBelt);
 		}
 		return Content;
 	};
@@ -920,7 +920,7 @@ bool FDFSimFactoryContentPacksTest::RunTest(const FString& Parameters)
 		FItemDef Again;
 		Again.Pack = Mod;
 		Again.Id = 1;
-		(void)Twice.AddItem(Again);
+		Twice.AddItem(Again);
 		TestEqual(TEXT("The same id twice in a pack is refused"), Twice.Validate(), EContentError::BadItem);
 	}
 	TestTrue(TEXT("Another pack id, another hash"), Both.Hash() != Make(Other, false).Hash());

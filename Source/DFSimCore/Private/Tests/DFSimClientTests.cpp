@@ -56,7 +56,7 @@ namespace DFSim::Tests
 					continue;
 				}
 				TArray<TArray<uint8>> Out;
-				(void)Clients[Index]->Advance(FrameMicros, Out);
+				Clients[Index]->Advance(FrameMicros, Out);
 				for (const TArray<uint8>& Message : Out)
 				{
 					for (int32 To = 0; To < Clients.Num(); ++To)

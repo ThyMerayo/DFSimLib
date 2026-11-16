@@ -26,8 +26,7 @@ namespace DFSim
 		uint32 Ran = 0;
 		while (!IsHalted() && Clock.GetPending() > 0 && Queue.IsReady())
 		{
-			const bool bTaken = Clock.Take();
-			(void)bTaken;
+			(void)Clock.Take();
 			RunTick(Outgoing);
 			IssueInputs(Outgoing);
 			++Ran;
@@ -115,8 +114,7 @@ namespace DFSim
 			FByteWriter Wire;
 			FMessageHeader::Write(Wire, EMessageType::Input);
 			// Cannot fail: the message was filled up to MaxCommands at most
-			const bool bWritten = Message.Write(Wire);
-			(void)bWritten;
+			(void)Message.Write(Wire);
 			Outgoing.Add(Wire.Bytes);
 			++NextIssue;
 		}
@@ -125,8 +123,7 @@ namespace DFSim
 	void FLockstepClient::RunTick(TArray<TArray<uint8>>& Outgoing)
 	{
 		TArray<FCommand> Commands;
-		const bool bPopped = Queue.PopTick(Commands);
-		(void)bPopped;
+		(void)Queue.PopTick(Commands);
 
 		Sim.Step(Commands.GetData(), Commands.Num());
 		if (bRecording)

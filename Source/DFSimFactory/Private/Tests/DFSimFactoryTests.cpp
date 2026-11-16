@@ -420,7 +420,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, MinerKind, BareTile); // a miner with no ore
+		AppendSlot(Bad, MinerKind, BareTile); // a miner with no ore
 		ExpectRefused(TEXT("A miner on bare ground"), Bad);
 	}
 	{
@@ -566,7 +566,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		(void)AppendSlot(Fine, MinerKind, OreTile); // a miner with ore
+		AppendSlot(Fine, MinerKind, OreTile); // a miner with ore
 		FFactorySimulation Victim(Seed + 1);
 		FByteReader Reader(Fine);
 		TestTrue(TEXT("A miner on ore"), Victim.Load(Reader));
@@ -575,18 +575,18 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	// What makes a slot and the free list agree with each other and with the map
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, BeltKind, BareTile);
-		(void)AppendSlot(Bad, BeltKind, BareTile);
+		AppendSlot(Bad, BeltKind, BareTile);
+		AppendSlot(Bad, BeltKind, BareTile);
 		ExpectRefused(TEXT("Two structures on one cell"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, BeltKind, FFactorySimulation::TileCount);
+		AppendSlot(Bad, BeltKind, FFactorySimulation::TileCount);
 		ExpectRefused(TEXT("A cell off the map"), Bad);
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, BeltKind, BareTile);
+		AppendSlot(Bad, BeltKind, BareTile);
 		SetFreeHead(Bad, 0);
 		ExpectRefused(TEXT("A structure on the free list"), Bad);
 	}
@@ -601,7 +601,7 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, 0, -1);
+		AppendSlot(Bad, 0, -1);
 		ExpectRefused(TEXT("A free slot that is not on the list"), Bad);
 	}
 	{
@@ -616,13 +616,13 @@ bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
 	}
 	{
 		TArray<uint8> Bad = EmptyWriter.Bytes;
-		(void)AppendSlot(Bad, 0, -1);
+		AppendSlot(Bad, 0, -1);
 		SetFreeHead(Bad, 5);
 		ExpectRefused(TEXT("A free list that starts off the slots"), Bad);
 	}
 	{
 		TArray<uint8> Fine = EmptyWriter.Bytes;
-		(void)AppendSlot(Fine, 0, -1);
+		AppendSlot(Fine, 0, -1);
 		const int32 SecondFree = AppendSlot(Fine, 0, -1);
 		Fine[SecondFree - SlotSize + NextFreeAt] = 1; // slot 0 is followed by slot 1
 		Fine[SecondFree - SlotSize + NextFreeAt + 1] = 0;

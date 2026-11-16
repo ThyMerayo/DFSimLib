@@ -59,13 +59,13 @@ namespace
 	FContent MakeInclineContent(bool bHanging = true)
 	{
 		FContent Content = FContent::MakeBase();
-		(void)Content.AddKind(MakeSlope(Content, 7, 2, 2, 0, 1));
+		Content.AddKind(MakeSlope(Content, 7, 2, 2, 0, 1));
 		FStructureDef Belt;
 		Belt.Id = 8;
 		Belt.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Belt)).Machine;
 		Belt.bHanging = bHanging;
-		(void)Content.AddKind(Belt);
-		(void)Content.AddKind(MakeSlope(Content, 9, 2, 2, 1, 0));
+		Content.AddKind(Belt);
+		Content.AddKind(MakeSlope(Content, 9, 2, 2, 1, 0));
 		return Content;
 	}
 
@@ -117,7 +117,7 @@ bool FDFSimInclineContentTest::RunTest(const FString& Parameters)
 	// The slope: at most one level of rise to two cells of run, counting the cell of each port
 	const auto ValidateWith = [](const FStructureDef& Def) {
 		FContent Content = FContent::MakeBase();
-		(void)Content.AddKind(Def);
+		Content.AddKind(Def);
 		return Content.Validate();
 	};
 	const FContent Base = FContent::MakeBase();

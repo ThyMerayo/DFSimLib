@@ -297,7 +297,7 @@ namespace DFSim
 		int32 FreeSlots = 0;
 		for (EntitySlot Slot = 0; Slot < static_cast<EntitySlot>(SlotCount); ++Slot)
 		{
-			(void)Loaded.AddSlot(Stride);
+			Loaded.AddSlot(Stride);
 			FEntityHeader& Header = Loaded.Headers[Slot];
 			Header.Generation = In.ReadU32();
 			Header.Cell = static_cast<GridCell>(In.ReadU32());
