@@ -67,6 +67,8 @@ Each frame the caller:
 
 The client sends one input message per tick and a checksum every `ChecksumInterval` ticks, runs the ticks the inputs of all players allow, and records the replay. When the checksums disagree it stops simulating and keeps the state, the replay and the report. `Receive` takes the sender from the connection, never from the message, and refuses a message that names another player (`WrongSender`), so the caveat of the wire format is enforced there.
 
+**When the input is issued.** The input of a tick is issued just before the tick that needs it runs (`FLockstepClient::Advance`: for each tick that is due, issue what is owed, check the barrier, run), and not as soon as the tick before it has run. A command queued between two ticks is then in the message of `InputDelay` ticks past the next tick to run, a whole tick sooner than when it had to wait for the message after (the message still leaves `InputDelay` ticks before the tick it is for, less the time to the next tick, so a game with a very short delay on a slow network stalls sooner and wants a longer one). Between ticks nothing is issued. `DFSim.Core.Client.Issue` checks the tick a command lands on, for delays of 0, 1 and 3.
+
 ### The clock
 
 Real time only decides when a tick runs. `FTickClock` (`Lockstep/TickClock.h`) turns elapsed microseconds into ticks with integers: 60 ticks per second is exactly 60, with no drift for rates that do not divide a second. It keeps at most `MaxCatchUp` ticks pending and drops the rest of the time, so a hitch or a wait for a slow peer never turns into a burst of ticks.

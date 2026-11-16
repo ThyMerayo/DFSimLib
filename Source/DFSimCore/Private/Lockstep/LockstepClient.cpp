@@ -21,14 +21,20 @@ namespace DFSim
 			return 0;
 		}
 		Clock.Advance(ElapsedMicros);
-		IssueInputs(Outgoing);
 
+		// The input for a tick is issued as late as the tick that needs it allows: just before a tick that is due runs, and not as soon as the one before it has run. A
+		// command queued in between is then in the message of that tick instead of the one after, a whole tick sooner, and the message still leaves InputDelay ticks
+		// before the tick it is for.
 		uint32 Ran = 0;
-		while (!IsHalted() && Clock.GetPending() > 0 && Queue.IsReady())
+		while (!IsHalted() && Clock.GetPending() > 0)
 		{
+			IssueInputs(Outgoing);
+			if (!Queue.IsReady())
+			{
+				break;
+			}
 			(void)Clock.Take();
 			RunTick(Outgoing);
-			IssueInputs(Outgoing);
 			++Ran;
 		}
 		return Ran;
