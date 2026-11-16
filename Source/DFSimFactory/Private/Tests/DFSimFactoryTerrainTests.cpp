@@ -19,20 +19,20 @@ namespace
 	using namespace DFSim;
 
 	// The kinds the content of these tests adds to the base game's: a chest 2 by 2 and a floor of one cell with a surface
-	constexpr int32 TerrWideKind = 6;
-	constexpr int32 TerrFloorKind = 7;
+	constexpr int32 TerrWideKind = 7;
+	constexpr int32 TerrFloorKind = 8;
 
 	FContent MakeTerrainContent()
 	{
 		FContent Content = FContent::MakeBase();
 		FStructureDef Wide;
-		Wide.Id = 6;
+		Wide.Id = 7;
 		Wide.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Wide.Width = 2;
 		Wide.Depth = 2;
 		Content.AddKind(Wide);
 		FStructureDef Floor;
-		Floor.Id = 7;
+		Floor.Id = 8;
 		Floor.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Floor.bSurface = true;
 		Content.AddKind(Floor);

@@ -240,6 +240,20 @@ namespace DFSim
 		Assembler.Id = static_cast<KindId>(EBuilding::Assembler);
 		Assembler.Machine = static_cast<ParamRow>(AssemblerRow);
 		(void)Content.AddKind(Assembler);
+
+		// A floor does nothing: its machine holds one item and hands none on. What it is for is its surface, three cells by three and a level tall.
+		FMachineParams FloorMachine;
+		FloorMachine.InputSlots = 1;
+		FloorMachine.InputLimit = 1;
+		const int32 FloorRow = Content.AddMachine(FloorMachine);
+		FStructureDef Floor;
+		Floor.Id = static_cast<KindId>(EBuilding::Floor);
+		Floor.Machine = static_cast<ParamRow>(FloorRow);
+		Floor.Width = 3;
+		Floor.Depth = 3;
+		Floor.Height = 1;
+		Floor.bSurface = true;
+		(void)Content.AddKind(Floor);
 		return Content;
 	}
 

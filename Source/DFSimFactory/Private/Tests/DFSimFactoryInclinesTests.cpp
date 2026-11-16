@@ -22,9 +22,9 @@ namespace
 
 	// The kinds these tests add to the base game's: an incline that climbs a level in two cells (2 by 1 and two levels tall: its input is on the west face at the
 	// bottom, its output on the east face a level up), a belt that may hang, and the incline that descends
-	constexpr int32 InclineKind = 6;
-	constexpr int32 HangingBeltKind = 7;
-	constexpr int32 DescentKind = 8;
+	constexpr int32 InclineKind = 7;
+	constexpr int32 HangingBeltKind = 8;
+	constexpr int32 DescentKind = 9;
 
 	constexpr int32 PlainBelt = static_cast<int32>(EBuilding::Belt);
 	constexpr int32 PlainChest = static_cast<int32>(EBuilding::Chest);
@@ -57,13 +57,13 @@ namespace
 	FContent MakeInclineContent(bool bHanging = true)
 	{
 		FContent Content = FContent::MakeBase();
-		(void)Content.AddKind(MakeSlope(Content, 6, 2, 2, 0, 1));
+		(void)Content.AddKind(MakeSlope(Content, 7, 2, 2, 0, 1));
 		FStructureDef Belt;
-		Belt.Id = 7;
+		Belt.Id = 8;
 		Belt.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Belt)).Machine;
 		Belt.bHanging = bHanging;
 		(void)Content.AddKind(Belt);
-		(void)Content.AddKind(MakeSlope(Content, 8, 2, 2, 1, 0));
+		(void)Content.AddKind(MakeSlope(Content, 9, 2, 2, 1, 0));
 		return Content;
 	}
 
@@ -119,18 +119,18 @@ bool FDFSimInclineContentTest::RunTest(const FString& Parameters)
 		return Content.Validate();
 	};
 	const FContent Base = FContent::MakeBase();
-	TestTrue(TEXT("One level in two cells"), ValidateWith(MakeSlope(Base, 6, 2, 2, 0, 1)) == EContentError::None);
-	TestTrue(TEXT("One level down in two cells"), ValidateWith(MakeSlope(Base, 6, 2, 2, 1, 0)) == EContentError::None);
-	TestTrue(TEXT("One level in three cells, which is gentler"), ValidateWith(MakeSlope(Base, 6, 3, 2, 0, 1)) == EContentError::None);
-	TestTrue(TEXT("Two levels in four cells"), ValidateWith(MakeSlope(Base, 6, 4, 3, 0, 2)) == EContentError::None);
-	TestTrue(TEXT("One level in one cell is too steep"), ValidateWith(MakeSlope(Base, 6, 1, 2, 0, 1)) == EContentError::BadSlope);
-	TestTrue(TEXT("Two levels in three cells is too steep"), ValidateWith(MakeSlope(Base, 6, 3, 3, 0, 2)) == EContentError::BadSlope);
-	TestTrue(TEXT("Steep and descending is too steep too"), ValidateWith(MakeSlope(Base, 6, 1, 2, 1, 0)) == EContentError::BadSlope);
-	FStructureDef Steep = MakeSlope(Base, 6, 1, 2, 0, 1);
+	TestTrue(TEXT("One level in two cells"), ValidateWith(MakeSlope(Base, 7, 2, 2, 0, 1)) == EContentError::None);
+	TestTrue(TEXT("One level down in two cells"), ValidateWith(MakeSlope(Base, 7, 2, 2, 1, 0)) == EContentError::None);
+	TestTrue(TEXT("One level in three cells, which is gentler"), ValidateWith(MakeSlope(Base, 7, 3, 2, 0, 1)) == EContentError::None);
+	TestTrue(TEXT("Two levels in four cells"), ValidateWith(MakeSlope(Base, 7, 4, 3, 0, 2)) == EContentError::None);
+	TestTrue(TEXT("One level in one cell is too steep"), ValidateWith(MakeSlope(Base, 7, 1, 2, 0, 1)) == EContentError::BadSlope);
+	TestTrue(TEXT("Two levels in three cells is too steep"), ValidateWith(MakeSlope(Base, 7, 3, 3, 0, 2)) == EContentError::BadSlope);
+	TestTrue(TEXT("Steep and descending is too steep too"), ValidateWith(MakeSlope(Base, 7, 1, 2, 1, 0)) == EContentError::BadSlope);
+	FStructureDef Steep = MakeSlope(Base, 7, 1, 2, 0, 1);
 	Steep.bHanging = false;
 	TestTrue(TEXT("The slope is the rule of a kind that hangs: a machine with ports at two levels is free"), ValidateWith(Steep) == EContentError::None);
 
-	FStructureDef Both = MakeSlope(Base, 6, 2, 2, 0, 1);
+	FStructureDef Both = MakeSlope(Base, 7, 2, 2, 0, 1);
 	Both.bSurface = true;
 	TestTrue(TEXT("A kind that hangs is not a surface"), ValidateWith(Both) == EContentError::BadStacking);
 	TestTrue(TEXT("The belt of the base game hangs, and nothing else in it does"), [&Base] {
