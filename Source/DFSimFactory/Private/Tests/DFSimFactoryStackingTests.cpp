@@ -230,7 +230,7 @@ bool FDFSimStackingSaveTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("With the same hash"), Same.Hash(), Sim.Hash());
 	TestEqual(TEXT("The chest is on the floor again"), Same.GetParent(Same.FindAt(4, 4, 1).Index), Same.FindAt(4, 4, 0).Index);
-	TestEqual(TEXT("The floor has two on it"), Same.GetChildCount(Same.FindAt(4, 4, 0).Index), 2);
+	TestEqual(TEXT("The floor has the chest on it, and not the belt, which is held by the floor or its links"), Same.GetChildCount(Same.FindAt(4, 4, 0).Index), 1);
 	TestEqual(TEXT("The chest on the platform stands on its top"), Same.GetParent(Same.FindAt(8, 8, 2).Index), Same.FindAt(8, 8, 0).Index);
 	StackStep(Sim, 5);
 	StackStep(Same, 5);

@@ -14,6 +14,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclinePlaceTest, "DFSim.Factory.Inclines
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineFlowTest, "DFSim.Factory.Inclines.Flow", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineRemoveTest, "DFSim.Factory.Inclines.Remove", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineBudgetTest, "DFSim.Factory.Inclines.Budget", DFSIM_INCLINE_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineSurfaceTest, "DFSim.Factory.Inclines.Surface", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineTerrainTest, "DFSim.Factory.Inclines.Terrain", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineSaveTest, "DFSim.Factory.Inclines.Save", DFSIM_INCLINE_TEST_FLAGS)
 
@@ -264,6 +265,54 @@ bool FDFSimInclineBudgetTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("A belt put back"), Sim.Apply(InclinePlace(6, 4, HangingBeltKind, 1)) == EFactoryResult::Done);
 		TestTrue(TEXT("And taken down again"), Sim.Apply(InclineRemove(6, 4, 1)) == EFactoryResult::Done);
 		TestTrue(TEXT("The descent that holds the other is kept"), Sim.Apply(InclineRemove(8, 4, 0)) == EFactoryResult::Holds);
+	}
+	return true;
+}
+
+bool FDFSimInclineSurfaceTest::RunTest(const FString& Parameters)
+{
+	const FContent Content = MakeInclineContent();
+	constexpr int32 FloorKind = static_cast<int32>(EBuilding::Floor);
+
+	// Belts over a floor that carry on to a decline that stands on the ground: the floor can be taken down, since they have another way to a structure that stands
+	{
+		FFactorySimulation Sim(1, Content);
+		const FCommand Builds[] = { InclinePlace(10, 10, FloorKind, 0), InclinePlace(10, 11, PlainBelt, 1), InclinePlace(11, 11, PlainBelt, 1), InclinePlace(12, 11, PlainBelt, 1),
+			InclinePlace(13, 11, DescentKind, 0), InclinePlace(15, 11, PlainBelt, 0) };
+		Sim.Step(Builds, UE_ARRAY_COUNT(Builds));
+		TestEqual(TEXT("The floor, three belts over it, the decline and a belt on the ground"), Sim.CountBuildings(), 6);
+		TestEqual(TEXT("The belts over the floor are not counted among what stands on it"), Sim.GetChildCount(Sim.FindAt(10, 10, 0).Index), 0);
+		TestTrue(TEXT("The floor is taken down: the belts are held by the decline"), Sim.Apply(InclineRemove(11, 10, 0)) == EFactoryResult::Done);
+		TestEqual(TEXT("And the belts are where they were"), Sim.CountBuildings(), 5);
+		TestTrue(TEXT("The belt that was over the floor still hands on"), Sim.Inject(10, 11, static_cast<uint32>(EItem::Ore), 1));
+		InclineStep(Sim, 400);
+		TestEqual(TEXT("Down the decline to the belt on the ground"), Sim.GetStored(15, 11, static_cast<uint32>(EItem::Ore), 0), 1u);
+		TestEqual(TEXT("The incremental hash matches"), Sim.Hash(), Sim.HashFromScratch());
+	}
+
+	// With nothing at the other end the floor holds them up, and stays
+	{
+		FFactorySimulation Sim(1, Content);
+		const FCommand Builds[] = { InclinePlace(10, 10, FloorKind, 0), InclinePlace(10, 11, PlainBelt, 1), InclinePlace(11, 11, PlainBelt, 1) };
+		Sim.Step(Builds, UE_ARRAY_COUNT(Builds));
+		TestEqual(TEXT("Three stand"), Sim.CountBuildings(), 3);
+		TestTrue(TEXT("The floor is not taken down from under belts that nothing else holds"), Sim.Apply(InclineRemove(11, 10, 0)) == EFactoryResult::Holds);
+		TestTrue(TEXT("The belts come down"), Sim.Apply(InclineRemove(11, 11, 1)) == EFactoryResult::Done && Sim.Apply(InclineRemove(10, 11, 1)) == EFactoryResult::Done);
+		TestTrue(TEXT("And then the floor"), Sim.Apply(InclineRemove(11, 10, 0)) == EFactoryResult::Done);
+	}
+
+	// Belts first, then the floor under them: a belt in the middle of the line is held by the floor when it is there, and by nothing before
+	{
+		FFactorySimulation Sim(1, Content);
+		const FCommand Builds[] = { InclinePlace(13, 11, DescentKind, 0), InclinePlace(12, 11, PlainBelt, 1), InclinePlace(11, 11, PlainBelt, 1), InclinePlace(10, 11, PlainBelt, 1) };
+		Sim.Step(Builds, UE_ARRAY_COUNT(Builds));
+		TestEqual(TEXT("A decline and three belts held by it"), Sim.CountBuildings(), 4);
+		TestTrue(TEXT("The belt in the middle is held by the one beside it: the far one would hang"), Sim.Apply(InclineRemove(11, 11, 1)) == EFactoryResult::Holds);
+		TestTrue(TEXT("A floor under the belts"), Sim.Apply(InclinePlace(10, 10, FloorKind, 0)) == EFactoryResult::Done);
+		TestEqual(TEXT("Nothing stands on it as far as it counts"), Sim.GetChildCount(Sim.FindAt(10, 10, 0).Index), 0);
+		TestTrue(TEXT("The belt in the middle comes down: each neighbor is over the floor"), Sim.Apply(InclineRemove(11, 11, 1)) == EFactoryResult::Done);
+		TestTrue(TEXT("The floor goes: what is left over it is held by the decline's line, or not"), Sim.Apply(InclineRemove(11, 10, 0)) == EFactoryResult::Holds);
+		TestEqual(TEXT("The incremental hash matches"), Sim.Hash(), Sim.HashFromScratch());
 	}
 	return true;
 }
