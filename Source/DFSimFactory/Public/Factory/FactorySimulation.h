@@ -344,8 +344,11 @@ namespace DFSim
 		// The slot of the structure that has a cell at X, Y, or -1 off the map and where nothing stands
 		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y, int32 Level = 0) const;
 
-		// Whether a structure stands: on the ground, or on a surface, rather than hanging on its links. The slot must be taken.
-		[[nodiscard]] bool Stands(EntitySlot Slot) const;
+		// Whether a structure stands: on the ground, or on a surface, rather than hanging on its links. A piece that may hang and is over a surface stands on it
+		// whenever it is there, however it was built (the surface may have been built under it); it is not counted among the structures on the surface, so the surface
+		// can be taken down while the piece has another way to a structure that stands. Without is a structure that is taken to be gone, which does not hold anything
+		// up. The slot must be taken.
+		[[nodiscard]] bool Stands(EntitySlot Slot, EntitySlot Without = -1) const;
 
 		// Where a structure of a kind, with its box and facing, hands on: the cell outside its output port, or past the front edge of its box when it has none, at the
 		// level of the port, with the direction the item goes through and the type of the port. False when that is off the map or the port is up or down.

@@ -354,10 +354,11 @@ namespace DFSim
 			if (Loaded.Headers[Slot].Kind != 0 && GroundLevelOf(Standing) != Loaded.Headers[Slot].Level)
 			{
 				const EntitySlot Support = FindSupport(LoadedChunks, Loaded, Standing);
-				if (Support < 0)
+				const FStructureDef& HangingDef = Content.GetDef(Loaded.Headers[Slot].Kind);
+				if (Support < 0 || HangingDef.bHanging)
 				{
-					// Not on a surface: a kind that hangs, above the ground, and (checked below, once the links are made) held by a chain of links to one that stands
-					const FStructureDef& HangingDef = Content.GetDef(Loaded.Headers[Slot].Kind);
+					// A kind that hangs, above the ground: on no surface, and then (checked below, once the links are made) held by a chain of links to one that stands, or
+					// on one, which holds it without counting it
 					if (!HangingDef.bHanging || HangingDef.bRequiresOre || Standing.Corner.Level < Terrain.HighestHeight(Standing.Corner.X, Standing.Corner.Y, Standing.Width, Standing.Depth))
 					{
 						return false;
@@ -703,9 +704,11 @@ namespace DFSim
 		Header.Direction = static_cast<uint8>(Direction);
 		Header.Level = static_cast<uint16>(Level);
 		Header.Owner = Command.Player;
-		Entities.Parents[Slot] = Support;
+		// A piece that may hang is not counted among what stands on a surface: it is held by the surface, or by its links, whichever is there when it matters
+		const bool bHangs = Content.GetDef(static_cast<uint32>(Command.Args[2])).bHanging;
+		Entities.Parents[Slot] = bHangs ? -1 : Support;
 		Entities.Children[Slot] = 0;
-		if (Support >= 0)
+		if (Support >= 0 && !bHangs)
 		{
 			++Entities.Children[Support];
 		}
@@ -740,12 +743,28 @@ namespace DFSim
 			const FCellBox Held = GetBox(Slot);
 			bool bLeavesOneHanging = false;
 			const auto Check = [this, Slot, &bLeavesOneHanging](EntitySlot Near) {
-				if (Near >= 0 && Near != Slot && !bLeavesOneHanging && !Stands(Near) && !ReachesStanding(Near, Slot))
+				if (Near >= 0 && Near != Slot && !bLeavesOneHanging && !Stands(Near, Slot) && !ReachesStanding(Near, Slot))
 				{
 					bLeavesOneHanging = true;
 				}
 			};
 			Check(Entities.Targets[Slot]);
+			// A surface is held up for the pieces that hang over it too: they need another way to a structure that stands
+			if (DefOf(Slot).bSurface)
+			{
+				const int32 Top = Held.Corner.Level + Held.Height;
+				for (int32 Y = Held.Corner.Y; Y < Held.Corner.Y + Held.Depth; ++Y)
+				{
+					for (int32 X = Held.Corner.X; X < Held.Corner.X + Held.Width; ++X)
+					{
+						const EntitySlot Over = SlotAt(X, Y, Top);
+						if (Over >= 0 && FindSupport(Chunks, Entities, GetBox(Over)) == Slot)
+						{
+							Check(Over);
+						}
+					}
+				}
+			}
 			ForEachAround(Held, [this, &Check, Slot](int32 X, int32 Y, int32 Level) {
 				const EntitySlot Near = SlotAt(X, Y, Level);
 				if (Near >= 0 && Entities.Targets[Near] == Slot)
@@ -917,9 +936,24 @@ namespace DFSim
 		});
 	}
 
-	bool FFactorySimulation::Stands(EntitySlot Slot) const
+	bool FFactorySimulation::Stands(EntitySlot Slot, EntitySlot Without) const
 	{
-		return Entities.Parents[Slot] >= 0 || GroundLevelOf(GetBox(Slot)) == Entities.Headers[Slot].Level;
+		const FCellBox Box = GetBox(Slot);
+		if (GroundLevelOf(Box) == Entities.Headers[Slot].Level)
+		{
+			return true;
+		}
+		if (Entities.Parents[Slot] >= 0)
+		{
+			return Entities.Parents[Slot] != Without;
+		}
+		// A piece that hangs over a surface is held by it
+		if (!Content.GetDef(Entities.Headers[Slot].Kind).bHanging)
+		{
+			return false;
+		}
+		const EntitySlot Support = FindSupport(Chunks, Entities, Box);
+		return Support >= 0 && Support != Without;
 	}
 
 	bool FFactorySimulation::IsLinkedWith(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, EntitySlot Other) const
@@ -985,7 +1019,7 @@ namespace DFSim
 				return false;
 			}
 			const EntitySlot Slot = Open.Pop();
-			if (Stands(Slot))
+			if (Stands(Slot, Without))
 			{
 				return true;
 			}
