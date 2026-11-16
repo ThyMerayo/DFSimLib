@@ -958,13 +958,32 @@ namespace DFSim
 
 	bool FFactorySimulation::ReachesStanding(EntitySlot Start, EntitySlot Without) const
 	{
-		TArray<uint8> Seen;
-		Seen.SetNumZeroed(Entities.Num());
+		if (SearchMarks.Num() < Entities.Num())
+		{
+			SearchMarks.SetNumZeroed(Entities.Num());
+		}
+		if (++SearchNumber == 0)
+		{
+			// The number came round: nothing is marked with it
+			for (uint32& Mark : SearchMarks)
+			{
+				Mark = 0;
+			}
+			SearchNumber = 1;
+		}
+		const uint32 Number = SearchNumber;
 		TArray<EntitySlot> Open;
 		Open.Add(Start);
-		Seen[Start] = 1;
+		SearchMarks[Start] = Number;
+		int32 Visited = 0;
 		while (Open.Num() > 0)
 		{
+			// The pieces are taken last in, first out, which is a fixed order, and the budget is what keeps the cost of a command bounded: when it runs out the
+			// answer is no, and the removal is refused
+			if (++Visited > SupportSearchBudget)
+			{
+				return false;
+			}
 			const EntitySlot Slot = Open.Pop();
 			if (Stands(Slot))
 			{
@@ -972,16 +991,16 @@ namespace DFSim
 			}
 			// Along the link it hands on through, and along the links that hand on to it
 			const EntitySlot Onward = Entities.Targets[Slot];
-			if (Onward >= 0 && Onward != Without && Seen[Onward] == 0)
+			if (Onward >= 0 && Onward != Without && SearchMarks[Onward] != Number)
 			{
-				Seen[Onward] = 1;
+				SearchMarks[Onward] = Number;
 				Open.Add(Onward);
 			}
-			ForEachAround(GetBox(Slot), [this, Slot, Without, &Seen, &Open](int32 X, int32 Y, int32 Level) {
+			ForEachAround(GetBox(Slot), [this, Slot, Without, Number, &Open](int32 X, int32 Y, int32 Level) {
 				const EntitySlot Near = SlotAt(X, Y, Level);
-				if (Near >= 0 && Near != Without && Seen[Near] == 0 && Entities.Targets[Near] == Slot)
+				if (Near >= 0 && Near != Without && SearchMarks[Near] != Number && Entities.Targets[Near] == Slot)
 				{
-					Seen[Near] = 1;
+					SearchMarks[Near] = Number;
 					Open.Add(Near);
 				}
 			});
