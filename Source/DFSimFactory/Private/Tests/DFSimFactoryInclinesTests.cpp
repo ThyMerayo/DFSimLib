@@ -13,6 +13,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineContentTest, "DFSim.Factory.Inclin
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclinePlaceTest, "DFSim.Factory.Inclines.Place", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineFlowTest, "DFSim.Factory.Inclines.Flow", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineRemoveTest, "DFSim.Factory.Inclines.Remove", DFSIM_INCLINE_TEST_FLAGS)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineBudgetTest, "DFSim.Factory.Inclines.Budget", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineTerrainTest, "DFSim.Factory.Inclines.Terrain", DFSIM_INCLINE_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimInclineSaveTest, "DFSim.Factory.Inclines.Save", DFSIM_INCLINE_TEST_FLAGS)
 
@@ -234,6 +235,36 @@ bool FDFSimInclineRemoveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("And the descent, which holds nothing now"), Sim.Apply(InclineRemove(8, 4, 0)) == EFactoryResult::Done);
 	TestEqual(TEXT("A belt and a chest are left"), Sim.CountBuildings(), 2);
 	TestEqual(TEXT("The incremental hash matches"), Sim.Hash(), Sim.HashFromScratch());
+	return true;
+}
+
+bool FDFSimInclineBudgetTest::RunTest(const FString& Parameters)
+{
+	const FContent Content = MakeInclineContent();
+	FFactorySimulation Sim(1, Content);
+	if (!TestTrue(TEXT("The line is built"), BuildLine(Sim)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The search has a budget of ten thousand pieces"), Sim.GetSupportSearchBudget(), 10000);
+
+	// Taking down the first belt a level up is allowed because the other still reaches the descent, which stands: two pieces are visited to find that. With a budget
+	// of one the search runs out first, and the removal is refused though it would have been fine.
+	Sim.SetSupportSearchBudget(1);
+	TestTrue(TEXT("Refused when the search runs out"), Sim.Apply(InclineRemove(6, 4, 1)) == EFactoryResult::Holds);
+	TestEqual(TEXT("Nothing came down"), Sim.CountBuildings(), 6);
+	Sim.SetSupportSearchBudget(2);
+	TestTrue(TEXT("Done with just enough"), Sim.Apply(InclineRemove(6, 4, 1)) == EFactoryResult::Done);
+	TestEqual(TEXT("The incremental hash matches"), Sim.Hash(), Sim.HashFromScratch());
+
+	// Many searches in a row, each marking the pieces it visits, give the same answers as the first
+	Sim.SetSupportSearchBudget(FFactorySimulation::DefaultSupportSearchBudget);
+	for (int32 Round = 0; Round < 20; ++Round)
+	{
+		TestTrue(TEXT("A belt put back"), Sim.Apply(InclinePlace(6, 4, HangingBeltKind, 1)) == EFactoryResult::Done);
+		TestTrue(TEXT("And taken down again"), Sim.Apply(InclineRemove(6, 4, 1)) == EFactoryResult::Done);
+		TestTrue(TEXT("The descent that holds the other is kept"), Sim.Apply(InclineRemove(8, 4, 0)) == EFactoryResult::Holds);
+	}
 	return true;
 }
 

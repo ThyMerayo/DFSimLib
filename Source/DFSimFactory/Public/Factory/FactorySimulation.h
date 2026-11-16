@@ -175,6 +175,12 @@ namespace DFSim
 		// The terrain, which never changes
 		[[nodiscard]] const FTerrain& GetTerrain() const { return Terrain; }
 
+		// The most pieces the search that decides whether a removal leaves one hanging may visit (see Requirements, Stacking): far more than any line of belts between
+		// two pieces that stand. It is part of the rules and the same on every peer; only a test changes it, to try what a removal does when the search runs out.
+		static constexpr int32 DefaultSupportSearchBudget = 10000;
+		void SetSupportSearchBudget(int32 Budget) { SupportSearchBudget = Budget; }
+		[[nodiscard]] int32 GetSupportSearchBudget() const { return SupportSearchBudget; }
+
 		[[nodiscard]] static bool InBounds(int32 X, int32 Y) { return X >= 0 && X < Width && Y >= 0 && Y < Height; }
 
 		[[nodiscard]] static GridCell IndexOf(int32 X, int32 Y) { return Y * Width + X; }
@@ -355,7 +361,8 @@ namespace DFSim
 		// is placed is supported, so a link to one is a way to a structure that stands
 		[[nodiscard]] bool IsHeldAt(const FStructureDef& Def, const FCellBox& Box, uint8 Facing) const;
 
-		// Whether Start reaches a structure that stands along links (in either direction), never passing through the structure Without
+		// Whether Start reaches a structure that stands along links (in either direction), never passing through the structure Without. The search visits at most
+		// SupportSearchBudget pieces, in a fixed order, and says no when that runs out, so what a removal costs is bounded and every peer reaches the same answer.
 		[[nodiscard]] bool ReachesStanding(EntitySlot Start, EntitySlot Without) const;
 
 		// Whether every structure of a world that was loaded reaches one that stands along its links, which are worked out by now
@@ -425,6 +432,11 @@ namespace DFSim
 
 		// 0 when the terrain is the generated one, else its hash
 		uint64 WorldId = 0;
+		int32 SupportSearchBudget = DefaultSupportSearchBudget;
+		// Scratch of the search for a structure that stands: which slots the current search has been to (a slot is marked with the number of the search), so a search
+		// does not clear an array as big as the world. Neither state nor hashed.
+		mutable TArray<uint32> SearchMarks;
+		mutable uint32 SearchNumber = 0;
 		// The sum of the slots' hashes with its cache and marks; mutable because Hash() is const and only refreshes a cache. Every write to a slot marks it.
 		mutable FIncrementalHash EntityHash;
 		FPcg32 Rng;
