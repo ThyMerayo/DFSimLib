@@ -58,7 +58,9 @@ namespace DFSim
 		// A structure on the ground over a cell whose ground cannot be built on
 		Unbuildable,
 		// A structure on the ground over a footprint with a step in it
-		NotFlat
+		NotFlat,
+		// A removal of a piece that others hang from, when one of them would be left with no chain of links to a structure that stands
+		Holds
 	};
 
 	// What is on one square of the world, put together from the terrain and the structure standing there; a copy, for looking at the world. The simulation does
@@ -154,7 +156,7 @@ namespace DFSim
 	class DFSIMFACTORY_API FFactorySimulation : public ISimulation
 	{
 	public:
-		static constexpr uint32 Version = 14;
+		static constexpr uint32 Version = 15;
 		static constexpr int32 Width = 32;
 		static constexpr int32 Height = 32;
 		static constexpr int32 TileCount = Width * Height;
@@ -335,6 +337,29 @@ namespace DFSim
 
 		// The slot of the structure that has a cell at X, Y, or -1 off the map and where nothing stands
 		[[nodiscard]] EntitySlot SlotAt(int32 X, int32 Y, int32 Level = 0) const;
+
+		// Whether a structure stands: on the ground, or on a surface, rather than hanging on its links. The slot must be taken.
+		[[nodiscard]] bool Stands(EntitySlot Slot) const;
+
+		// Where a structure of a kind, with its box and facing, hands on: the cell outside its output port, or past the front edge of its box when it has none, at the
+		// level of the port, with the direction the item goes through and the type of the port. False when that is off the map or the port is up or down.
+		[[nodiscard]] static bool FindOutlet(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, int32& OutX, int32& OutY, int32& OutLevel, uint8& OutThrough, uint8& OutType);
+
+		// AcceptsFrom for a structure that may not be placed yet: its kind, its box and its facing
+		[[nodiscard]] bool AcceptsFromDef(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, int32 X, int32 Y, int32 Level, uint8 FromDirection, uint8 Type) const;
+
+		// Whether a structure of a kind, with its box and facing, would be linked with the structure in Other: it would hand on to it, or Other hands on to it
+		[[nodiscard]] bool IsLinkedWith(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, EntitySlot Other) const;
+
+		// Whether a structure of a kind that hangs, put in a box with that facing, would be linked with any structure on the cells around the box: every structure that
+		// is placed is supported, so a link to one is a way to a structure that stands
+		[[nodiscard]] bool IsHeldAt(const FStructureDef& Def, const FCellBox& Box, uint8 Facing) const;
+
+		// Whether Start reaches a structure that stands along links (in either direction), never passing through the structure Without
+		[[nodiscard]] bool ReachesStanding(EntitySlot Start, EntitySlot Without) const;
+
+		// Whether every structure of a world that was loaded reaches one that stands along its links, which are worked out by now
+		[[nodiscard]] bool AreAllHeld() const;
 
 		// The structure whose surface a box above the ground stands on, looked up in an index and the slots it lists: the one with the cell under the box's corner,
 		// whose kind has a surface, whose top is at the box's bottom and whose footprint holds the whole footprint of the box. -1 when there is none, and for a box

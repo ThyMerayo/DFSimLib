@@ -59,6 +59,9 @@ namespace DFSim
 		// The lowest of those lattice points
 		[[nodiscard]] int32 LowestHeight(int32 X, int32 Y, int32 Columns, int32 Rows) const;
 
+		// And the highest: a footprint at or above it is over the ground, not in it
+		[[nodiscard]] int32 HighestHeight(int32 X, int32 Y, int32 Columns, int32 Rows) const;
+
 		// Whether the layers are the size the map says and hold only values the simulation knows: the numbers of cells are in range, heights are from 0 to under
 		// MaxLevels, kinds are kinds and resources are 0 or 1
 		[[nodiscard]] bool IsValid() const;

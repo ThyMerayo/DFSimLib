@@ -11,6 +11,27 @@ namespace DFSim
 		{
 			return Box.Corner.X >= 0 && Box.Corner.Y >= 0 && Box.Corner.X + Box.Width <= FFactorySimulation::Width && Box.Corner.Y + Box.Depth <= FFactorySimulation::Height;
 		}
+
+		// Calls Visit(X, Y, Level) for every cell of the ring around a box, at every level of it: the cells may be off the map, which the caller finds out by asking the
+		// index
+		template <typename TVisit>
+		void ForEachAround(const FCellBox& Box, TVisit Visit)
+		{
+			for (int32 Level = Box.Corner.Level; Level < Box.Corner.Level + Box.Height; ++Level)
+			{
+				for (int32 Y = Box.Corner.Y - 1; Y <= Box.Corner.Y + Box.Depth; ++Y)
+				{
+					for (int32 X = Box.Corner.X - 1; X <= Box.Corner.X + Box.Width; ++X)
+					{
+						const bool bInside = X >= Box.Corner.X && X < Box.Corner.X + Box.Width && Y >= Box.Corner.Y && Y < Box.Corner.Y + Box.Depth;
+						if (!bInside)
+						{
+							Visit(X, Y, Level);
+						}
+					}
+				}
+			}
+		}
 	} // namespace
 } // namespace DFSim
 
@@ -335,7 +356,13 @@ namespace DFSim
 				const EntitySlot Support = FindSupport(LoadedChunks, Loaded, Standing);
 				if (Support < 0)
 				{
-					return false;
+					// Not on a surface: a kind that hangs, above the ground, and (checked below, once the links are made) held by a chain of links to one that stands
+					const FStructureDef& HangingDef = Content.GetDef(Loaded.Headers[Slot].Kind);
+					if (!HangingDef.bHanging || HangingDef.bRequiresOre || Standing.Corner.Level < Terrain.HighestHeight(Standing.Corner.X, Standing.Corner.Y, Standing.Width, Standing.Depth))
+					{
+						return false;
+					}
+					continue;
 				}
 				Loaded.Parents[Slot] = Support;
 				++Loaded.Children[Support];
@@ -363,6 +390,24 @@ namespace DFSim
 		{
 			return false;
 		}
+		// The links are worked out in the world as it will be, and a world with a piece that hangs from nothing is refused: the one that was there is put back
+		FEntities Previous = MoveTemp(Entities);
+		FChunkIndex PreviousChunks = MoveTemp(Chunks);
+		Entities = MoveTemp(Loaded);
+		Chunks = MoveTemp(LoadedChunks);
+		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
+		{
+			if (Entities.Headers[Slot].Kind != 0)
+			{
+				Relink(Slot);
+			}
+		}
+		if (!AreAllHeld())
+		{
+			Entities = MoveTemp(Previous);
+			Chunks = MoveTemp(PreviousChunks);
+			return false;
+		}
 		Tick = LoadedTick;
 		Rng.State = LoadedState;
 		Rng.Inc = LoadedInc;
@@ -372,15 +417,6 @@ namespace DFSim
 		Mined = LoadedMined;
 		Delivered = LoadedDelivered;
 		Produced = LoadedProduced;
-		Entities = Loaded;
-		Chunks = MoveTemp(LoadedChunks);
-		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
-		{
-			if (Entities.Headers[Slot].Kind != 0)
-			{
-				Relink(Slot);
-			}
-		}
 		Terrain.Resources = LoadedResources;
 		TerrainHash = Terrain.Hash();
 		EntityHash.Reset(Entities.Num());
@@ -611,11 +647,21 @@ namespace DFSim
 		{
 			// Above the ground a structure stands on a surface that takes its whole footprint, and ore is the ground's. A footprint with a step in it, at the level of
 			// its lowest point, is a footprint on the ground that is not flat.
-			if (Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre || FindSupport(Chunks, Entities, Box) < 0)
+			const FStructureDef& Def = Content.GetDef(static_cast<uint32>(Kind));
+			if (Def.bRequiresOre)
 			{
 				return Ground < 0 && Level == Terrain.LowestHeight(X, Y, Box.Width, Box.Depth) ? EFactoryResult::NotFlat : EFactoryResult::Unsupported;
 			}
-			return EFactoryResult::Done;
+			if (FindSupport(Chunks, Entities, Box) >= 0)
+			{
+				return EFactoryResult::Done;
+			}
+			// A piece that hangs is held by a link to a structure: over the ground, not in it, and linked with one that is there
+			if (Def.bHanging && Level >= Terrain.HighestHeight(X, Y, Box.Width, Box.Depth) && IsHeldAt(Def, Box, static_cast<uint8>(Direction)))
+			{
+				return EFactoryResult::Done;
+			}
+			return Ground < 0 && Level == Terrain.LowestHeight(X, Y, Box.Width, Box.Depth) ? EFactoryResult::NotFlat : EFactoryResult::Unsupported;
 		}
 		// On the ground: every cell of the footprint is ground that can be built on, and has ore if the kind needs it
 		const bool bNeedsOre = Content.GetDef(static_cast<uint32>(Kind)).bRequiresOre;
@@ -689,6 +735,29 @@ namespace DFSim
 		{
 			return EFactoryResult::HasChildren;
 		}
+		// What others hang from stays unless each of them has another way to a structure that stands
+		{
+			const FCellBox Held = GetBox(Slot);
+			bool bLeavesOneHanging = false;
+			const auto Check = [this, Slot, &bLeavesOneHanging](EntitySlot Near) {
+				if (Near >= 0 && Near != Slot && !bLeavesOneHanging && !Stands(Near) && !ReachesStanding(Near, Slot))
+				{
+					bLeavesOneHanging = true;
+				}
+			};
+			Check(Entities.Targets[Slot]);
+			ForEachAround(Held, [this, &Check, Slot](int32 X, int32 Y, int32 Level) {
+				const EntitySlot Near = SlotAt(X, Y, Level);
+				if (Near >= 0 && Entities.Targets[Near] == Slot)
+				{
+					Check(Near);
+				}
+			});
+			if (bLeavesOneHanging)
+			{
+				return EFactoryResult::Holds;
+			}
+		}
 		if (Entities.Parents[Slot] >= 0)
 		{
 			--Entities.Children[Entities.Parents[Slot]];
@@ -753,12 +822,15 @@ namespace DFSim
 	bool FFactorySimulation::AcceptsFrom(EntitySlot Target, int32 X, int32 Y, int32 Level, uint8 FromDirection, uint8 Type) const
 	{
 		const FEntityHeader& Header = Entities.Headers[Target];
-		const FStructureDef& Def = Content.GetDef(Header.Kind);
+		return AcceptsFromDef(Content.GetDef(Header.Kind), BoxOfHeader(Header), Header.Direction, X, Y, Level, FromDirection, Type);
+	}
+
+	bool FFactorySimulation::AcceptsFromDef(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, int32 X, int32 Y, int32 Level, uint8 FromDirection, uint8 Type) const
+	{
 		if (Def.NumInputs() == 0)
 		{
 			return true;
 		}
-		const FCellBox Box = BoxOfHeader(Header);
 		const uint8 Back = static_cast<uint8>((FromDirection + 2) % 4);
 		for (int32 Index = 0; Index < Def.NumPorts; ++Index)
 		{
@@ -767,7 +839,7 @@ namespace DFSim
 			{
 				continue;
 			}
-			const FPlacedPort PortAt = PlacePort(Def, Port, Box.Corner.X, Box.Corner.Y, Header.Direction);
+			const FPlacedPort PortAt = PlacePort(Def, Port, Box.Corner.X, Box.Corner.Y, Facing);
 			if (PortAt.Cell.X == X && PortAt.Cell.Y == Y && Box.Corner.Level + PortAt.Cell.Level == Level && PortAt.Direction == Back)
 			{
 				return true;
@@ -776,42 +848,57 @@ namespace DFSim
 		return false;
 	}
 
+	bool FFactorySimulation::FindOutlet(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, int32& OutX, int32& OutY, int32& OutLevel, uint8& OutThrough, uint8& OutType)
+	{
+		// What it hands on to is on its own level, or on the level of its output port
+		OutLevel = Box.Corner.Level;
+		OutThrough = Facing;
+		OutType = 0;
+		const FPortDef* Output = Def.FindOutput();
+		if (Output == nullptr)
+		{
+			const GridCell Next = Ahead(Box, Facing);
+			if (Next < 0)
+			{
+				return false;
+			}
+			OutX = Next % Width;
+			OutY = Next / Width;
+			return true;
+		}
+		// Through the output port: the cell outside its face. Up and down ports meet nothing yet.
+		const FPlacedPort PortAt = PlacePort(Def, *Output, Box.Corner.X, Box.Corner.Y, Facing);
+		if (PortAt.Direction >= 4)
+		{
+			return false;
+		}
+		const int32 StepX = PortAt.Direction == 0 ? 1 : (PortAt.Direction == 2 ? -1 : 0);
+		const int32 StepY = PortAt.Direction == 3 ? 1 : (PortAt.Direction == 1 ? -1 : 0);
+		OutX = PortAt.Cell.X + StepX;
+		OutY = PortAt.Cell.Y + StepY;
+		if (!InBounds(OutX, OutY))
+		{
+			return false;
+		}
+		OutLevel = Box.Corner.Level + PortAt.Cell.Level;
+		OutThrough = PortAt.Direction;
+		OutType = Output->Type;
+		return true;
+	}
+
 	void FFactorySimulation::Relink(EntitySlot Slot)
 	{
 		const FEntityHeader& Header = Entities.Headers[Slot];
-		const FStructureDef& Def = Content.GetDef(Header.Kind);
-		const FCellBox Box = BoxOfHeader(Header);
 		Entities.Targets[Slot] = -1;
-		const FPortDef* Output = Def.FindOutput();
-		GridCell Next = -1;
-		// What it hands on to is on its own level, or on the level of its output port
-		int32 NextLevel = Box.Corner.Level;
-		uint8 Through = Header.Direction;
+		int32 X = 0;
+		int32 Y = 0;
+		int32 Level = 0;
+		uint8 Through = 0;
 		uint8 Type = 0;
-		if (Output == nullptr)
+		if (FindOutlet(Content.GetDef(Header.Kind), BoxOfHeader(Header), Header.Direction, X, Y, Level, Through, Type))
 		{
-			Next = Ahead(Box, Header.Direction);
-		}
-		else
-		{
-			// Through the output port: the cell outside its face. Up and down ports meet nothing on a map of one level.
-			const FPlacedPort PortAt = PlacePort(Def, *Output, Box.Corner.X, Box.Corner.Y, Header.Direction);
-			if (PortAt.Direction < 4)
-			{
-				const int32 StepX = PortAt.Direction == 0 ? 1 : (PortAt.Direction == 2 ? -1 : 0);
-				const int32 StepY = PortAt.Direction == 3 ? 1 : (PortAt.Direction == 1 ? -1 : 0);
-				const int32 X = PortAt.Cell.X + StepX;
-				const int32 Y = PortAt.Cell.Y + StepY;
-				Next = InBounds(X, Y) ? IndexOf(X, Y) : -1;
-				NextLevel = Box.Corner.Level + PortAt.Cell.Level;
-				Through = PortAt.Direction;
-				Type = Output->Type;
-			}
-		}
-		if (Next >= 0)
-		{
-			const EntitySlot Target = SlotAt(Next % Width, Next / Width, NextLevel);
-			if (Target >= 0 && AcceptsFrom(Target, Next % Width, Next / Width, NextLevel, Through, Type))
+			const EntitySlot Target = SlotAt(X, Y, Level);
+			if (Target >= 0 && AcceptsFrom(Target, X, Y, Level, Through, Type))
 			{
 				Entities.Targets[Slot] = Target;
 			}
@@ -821,21 +908,127 @@ namespace DFSim
 	void FFactorySimulation::RelinkAround(const FCellBox& Box)
 	{
 		// Every cell of the ring around the box, at every level of it: a structure standing on one may face the box
-		for (int32 Level = Box.Corner.Level; Level < Box.Corner.Level + Box.Height; ++Level)
-		{
-			for (int32 Y = Box.Corner.Y - 1; Y <= Box.Corner.Y + Box.Depth; ++Y)
+		ForEachAround(Box, [this](int32 X, int32 Y, int32 Level) {
+			const EntitySlot Near = SlotAt(X, Y, Level);
+			if (Near >= 0)
 			{
-				for (int32 X = Box.Corner.X - 1; X <= Box.Corner.X + Box.Width; ++X)
+				Relink(Near);
+			}
+		});
+	}
+
+	bool FFactorySimulation::Stands(EntitySlot Slot) const
+	{
+		return Entities.Parents[Slot] >= 0 || GroundLevelOf(GetBox(Slot)) == Entities.Headers[Slot].Level;
+	}
+
+	bool FFactorySimulation::IsLinkedWith(const FStructureDef& Def, const FCellBox& Box, uint8 Facing, EntitySlot Other) const
+	{
+		int32 X = 0;
+		int32 Y = 0;
+		int32 Level = 0;
+		uint8 Through = 0;
+		uint8 Type = 0;
+		if (FindOutlet(Def, Box, Facing, X, Y, Level, Through, Type) && SlotAt(X, Y, Level) == Other && AcceptsFrom(Other, X, Y, Level, Through, Type))
+		{
+			return true;
+		}
+		const FEntityHeader& Header = Entities.Headers[Other];
+		if (!FindOutlet(Content.GetDef(Header.Kind), BoxOfHeader(Header), Header.Direction, X, Y, Level, Through, Type))
+		{
+			return false;
+		}
+		const bool bInto = X >= Box.Corner.X && X < Box.Corner.X + Box.Width && Y >= Box.Corner.Y && Y < Box.Corner.Y + Box.Depth && Level >= Box.Corner.Level
+			&& Level < Box.Corner.Level + Box.Height;
+		return bInto && AcceptsFromDef(Def, Box, Facing, X, Y, Level, Through, Type);
+	}
+
+	bool FFactorySimulation::IsHeldAt(const FStructureDef& Def, const FCellBox& Box, uint8 Facing) const
+	{
+		bool bHeld = false;
+		ForEachAround(Box, [this, &Def, &Box, Facing, &bHeld](int32 X, int32 Y, int32 Level) {
+			if (!bHeld)
+			{
+				const EntitySlot Near = SlotAt(X, Y, Level);
+				bHeld = Near >= 0 && IsLinkedWith(Def, Box, Facing, Near);
+			}
+		});
+		return bHeld;
+	}
+
+	bool FFactorySimulation::ReachesStanding(EntitySlot Start, EntitySlot Without) const
+	{
+		TArray<uint8> Seen;
+		Seen.SetNumZeroed(Entities.Num());
+		TArray<EntitySlot> Open;
+		Open.Add(Start);
+		Seen[Start] = 1;
+		while (Open.Num() > 0)
+		{
+			const EntitySlot Slot = Open.Pop();
+			if (Stands(Slot))
+			{
+				return true;
+			}
+			// Along the link it hands on through, and along the links that hand on to it
+			const EntitySlot Onward = Entities.Targets[Slot];
+			if (Onward >= 0 && Onward != Without && Seen[Onward] == 0)
+			{
+				Seen[Onward] = 1;
+				Open.Add(Onward);
+			}
+			ForEachAround(GetBox(Slot), [this, Slot, Without, &Seen, &Open](int32 X, int32 Y, int32 Level) {
+				const EntitySlot Near = SlotAt(X, Y, Level);
+				if (Near >= 0 && Near != Without && Seen[Near] == 0 && Entities.Targets[Near] == Slot)
 				{
-					const bool bInside = X >= Box.Corner.X && X < Box.Corner.X + Box.Width && Y >= Box.Corner.Y && Y < Box.Corner.Y + Box.Depth;
-					const EntitySlot Near = bInside ? -1 : SlotAt(X, Y, Level);
-					if (Near >= 0)
-					{
-						Relink(Near);
-					}
+					Seen[Near] = 1;
+					Open.Add(Near);
 				}
+			});
+		}
+		return false;
+	}
+
+	bool FFactorySimulation::AreAllHeld() const
+	{
+		// Pieces joined by a link are one group, and a group is held when one of them stands
+		TArray<EntitySlot> Group;
+		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
+		{
+			Group.Add(Slot);
+		}
+		const auto Find = [&Group](EntitySlot Slot) {
+			while (Group[Slot] != Slot)
+			{
+				Group[Slot] = Group[Group[Slot]];
+				Slot = Group[Slot];
+			}
+			return Slot;
+		};
+		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
+		{
+			if (Entities.Headers[Slot].Kind != 0 && Entities.Targets[Slot] >= 0)
+			{
+				Group[Find(Slot)] = Find(Entities.Targets[Slot]);
 			}
 		}
+		TArray<uint8> Stood;
+		Stood.SetNumZeroed(Entities.Num());
+		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
+		{
+			if (Entities.Headers[Slot].Kind != 0 && Stands(Slot))
+			{
+				Stood[Find(Slot)] = 1;
+			}
+		}
+		for (EntitySlot Slot = 0; Slot < Entities.Num(); ++Slot)
+		{
+			if (Entities.Headers[Slot].Kind != 0 && Stood[Find(Slot)] == 0)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	int32 FFactorySimulation::FindStack(EntitySlot Slot, int32 First, int32 Count, ItemIndex Item, uint8 Limit) const

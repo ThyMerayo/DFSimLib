@@ -61,6 +61,40 @@ namespace DFSim
 			}
 			return Outputs <= 1;
 		}
+
+		// Whether a kind that hangs climbs no steeper than 1 rise to 2 run: from every input port to the output, on the horizontal faces, the levels it rises or falls by
+		// at most half the cells the box is crossed in (the run counts the cell of each port)
+		bool IsSlopeFine(const FStructureDef& Def)
+		{
+			if (!Def.bHanging)
+			{
+				return true;
+			}
+			for (int32 Index = 0; Index < Def.NumPorts; ++Index)
+			{
+				const FPortDef& In = Def.Ports[Index];
+				if (In.bOutput || In.Direction >= 4)
+				{
+					continue;
+				}
+				for (int32 Other = 0; Other < Def.NumPorts; ++Other)
+				{
+					const FPortDef& Out = Def.Ports[Other];
+					if (!Out.bOutput || Out.Direction >= 4)
+					{
+						continue;
+					}
+					const int32 Rise = Out.Level > In.Level ? Out.Level - In.Level : In.Level - Out.Level;
+					const int32 RunX = Out.X > In.X ? Out.X - In.X : In.X - Out.X;
+					const int32 RunY = Out.Y > In.Y ? Out.Y - In.Y : In.Y - Out.Y;
+					if (Rise * 2 > RunX + RunY + 1)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
 	} // namespace
 
 	FPlacedPort PlacePort(const FStructureDef& Def, const FPortDef& Port, int32 CornerX, int32 CornerY, uint8 Facing)
@@ -186,6 +220,8 @@ namespace DFSim
 		FStructureDef Belt;
 		Belt.Id = static_cast<KindId>(EBuilding::Belt);
 		Belt.Machine = static_cast<ParamRow>(BeltRow);
+		// A belt is a conduit: it is held by its links where nothing stands under it
+		Belt.bHanging = true;
 		(void)Content.AddKind(Belt);
 		FStructureDef Miner;
 		Miner.Id = static_cast<KindId>(EBuilding::Miner);
@@ -345,6 +381,14 @@ namespace DFSim
 			{
 				return EContentError::BadPort;
 			}
+			if (Def.bHanging && Def.bSurface)
+			{
+				return EContentError::BadStacking;
+			}
+			if (!IsSlopeFine(Def))
+			{
+				return EContentError::BadSlope;
+			}
 		}
 		for (int32 Index = 0; Index < Recipes.Num(); ++Index)
 		{
@@ -415,6 +459,7 @@ namespace DFSim
 			Hasher.AddU16(Def.Id);
 			Hasher.AddU8(Def.bRequiresOre ? 1 : 0);
 			Hasher.AddU8(Def.bSurface ? 1 : 0);
+			Hasher.AddU8(Def.bHanging ? 1 : 0);
 			Hasher.AddI32(Def.Machine);
 			Hasher.AddU8(Def.Width);
 			Hasher.AddU8(Def.Depth);

@@ -160,6 +160,11 @@ namespace DFSim
 		// it nothing can be built on it.
 		bool bSurface = false;
 
+		// Whether it may be held by its connections instead of standing: a conduit (a belt, an incline) that has no ground or surface under it is supported for as
+		// long as a chain of links leads from it to a structure that stands (see Requirements, Stacking). One that stands on the ground or a surface is a link in
+		// such chains like any other. A kind that hangs has a slope of at most 1 rise to 2 run between its ports (Validate), and is not a surface.
+		bool bHanging = false;
+
 		// The index into the table of machines
 		ParamRow Machine = -1;
 
@@ -217,7 +222,11 @@ namespace DFSim
 		BadRecipe,
 		TooManyPacks,
 		BadSize,
-		BadPort
+		BadPort,
+		// A kind that hangs with a slope steeper than 1 rise to 2 run between its input and its output
+		BadSlope,
+		// A kind that hangs and is a surface too: what stands on a piece that is held by links could not be kept up by them
+		BadStacking
 	};
 
 	// The content of a game: the table of items, the table of kinds, the table of machines they use and the table of recipes the machines work. It is immutable once made (nothing writes to it after

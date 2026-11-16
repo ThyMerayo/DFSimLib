@@ -76,6 +76,19 @@ namespace DFSim
 		return Lowest;
 	}
 
+	int32 FTerrain::HighestHeight(int32 X, int32 Y, int32 Columns, int32 Rows) const
+	{
+		int32 Highest = HeightAt(X, Y);
+		for (int32 Row = Y; Row <= Y + Rows; ++Row)
+		{
+			for (int32 Column = X; Column <= X + Columns; ++Column)
+			{
+				Highest = HeightAt(Column, Row) > Highest ? HeightAt(Column, Row) : Highest;
+			}
+		}
+		return Highest;
+	}
+
 	bool FTerrain::IsValid() const
 	{
 		if (Width < 1 || Width > MaxSide || Depth < 1 || Depth > MaxSide || Heights.Num() != (Width + 1) * (Depth + 1) || Kinds.Num() != Width * Depth
