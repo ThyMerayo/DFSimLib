@@ -20,21 +20,21 @@ namespace
 	using namespace DFSim;
 
 	// The kinds the content of these tests adds to the base game's: a floor 3 by 3 and one level tall, and a platform 2 by 2 and two levels tall, both with a surface
-	constexpr int32 FloorKind = 6;
-	constexpr int32 PlatformKind = 7;
+	constexpr int32 FloorKind = 7;
+	constexpr int32 PlatformKind = 8;
 
 	FContent MakeStackContent(bool bSurface = true)
 	{
 		FContent Content = FContent::MakeBase();
 		FStructureDef Floor;
-		Floor.Id = 6;
+		Floor.Id = 7;
 		Floor.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Floor.Width = 3;
 		Floor.Depth = 3;
 		Floor.bSurface = bSurface;
 		Content.AddKind(Floor);
 		FStructureDef Platform;
-		Platform.Id = 7;
+		Platform.Id = 8;
 		Platform.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Platform.Width = 2;
 		Platform.Depth = 2;
@@ -84,16 +84,16 @@ bool FDFSimStackingContentTest::RunTest(const FString& Parameters)
 {
 	TestTrue(TEXT("Content with surfaces is valid"), MakeStackContent().Validate() == EContentError::None);
 	TestNotEqual(TEXT("A surface is part of the hash of the content"), MakeStackContent(true).Hash(), MakeStackContent(false).Hash());
-	TestFalse(TEXT("The base game has no surface"), [] {
+	TestTrue(TEXT("The base game has one kind with a surface, the floor"), [] {
 		const FContent Base = FContent::MakeBase();
 		for (int32 Index = 1; Index <= Base.Num(); ++Index)
 		{
-			if (Base.GetDef(static_cast<uint32>(Index)).bSurface)
+			if (Base.GetDef(static_cast<uint32>(Index)).bSurface != (Index == static_cast<int32>(EBuilding::Floor)))
 			{
-				return true;
+				return false;
 			}
 		}
-		return false;
+		return true;
 	}());
 	return true;
 }

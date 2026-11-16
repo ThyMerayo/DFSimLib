@@ -19,21 +19,21 @@ namespace
 	using namespace DFSim;
 
 	// The runtime indices of the kinds the content of these tests adds to the base game's: a chest 3 wide and 2 deep (and 2 tall), and a miner 2 by 2
-	constexpr int32 WideChestKind = 6;
-	constexpr int32 WideMinerKind = 7;
+	constexpr int32 WideChestKind = 7;
+	constexpr int32 WideMinerKind = 8;
 
 	FContent MakeBoxContent()
 	{
 		FContent Content = FContent::MakeBase();
 		FStructureDef Chest;
-		Chest.Id = 6;
+		Chest.Id = 7;
 		Chest.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Chest.Width = 3;
 		Chest.Depth = 2;
 		Chest.Height = 2;
 		Content.AddKind(Chest);
 		FStructureDef Miner;
-		Miner.Id = 7;
+		Miner.Id = 8;
 		Miner.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Miner)).Machine;
 		Miner.bRequiresOre = true;
 		Miner.Width = 2;
@@ -88,7 +88,7 @@ bool FDFSimBoxesContentTest::RunTest(const FString& Parameters)
 	const auto Sized = [](int32 Width, int32 Depth, int32 Height) {
 		FContent Sized = FContent::MakeBase();
 		FStructureDef Def;
-		Def.Id = 6;
+		Def.Id = 7;
 		Def.Machine = Sized.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Def.Width = static_cast<uint8>(Width);
 		Def.Depth = static_cast<uint8>(Depth);

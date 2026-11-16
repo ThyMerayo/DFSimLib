@@ -20,6 +20,8 @@ namespace DFSim
 		Furnace,
 		Chest,
 		Assembler,
+		// A floor: three cells by three and a level tall, whose top is a surface that others are built on
+		Floor,
 		Count
 	};
 
@@ -239,8 +241,9 @@ namespace DFSim
 	class DFSIMFACTORY_API FContent
 	{
 	public:
-		// The items and kinds of the factory: ore, plates and gears, and a belt, a miner (on ore only), a furnace that turns ore into plates, a chest and an
-		// assembler that makes gears out of ore and plates, with the ids and indices of EItem and EBuilding
+		// The items and kinds of the factory: ore, plates and gears, and a belt (which hangs, see FStructureDef::bHanging), a miner (on ore only), a furnace that
+		// turns ore into plates, a chest, an assembler that makes gears out of ore and plates and a floor with a surface, with the ids and indices of EItem and
+		// EBuilding
 		[[nodiscard]] static FContent MakeBase();
 
 		// The tables, for building content other than the base: add items and recipes first, then the machines that work them, then the kinds that use the

@@ -20,8 +20,8 @@ namespace
 
 	// The kinds the content of these tests adds to the base game's: a chest 2 wide that takes items in only at its west end, from the west, and a belt 2 deep that
 	// hands on only from its south end, to the south
-	constexpr int32 PortChestKind = 6;
-	constexpr int32 SideBeltKind = 7;
+	constexpr int32 PortChestKind = 7;
+	constexpr int32 SideBeltKind = 8;
 
 	FPortDef MakePort(int32 X, int32 Y, int32 Level, EPortDirection Direction, bool bOutput)
 	{
@@ -38,14 +38,14 @@ namespace
 	{
 		FContent Content = FContent::MakeBase();
 		FStructureDef Chest;
-		Chest.Id = 6;
+		Chest.Id = 7;
 		Chest.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Chest.Width = 2;
 		Chest.NumPorts = 1;
 		Chest.Ports[0] = MakePort(0, 0, 0, EPortDirection::West, false);
 		Content.AddKind(Chest);
 		FStructureDef Belt;
-		Belt.Id = 7;
+		Belt.Id = 8;
 		Belt.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Belt)).Machine;
 		Belt.Depth = 2;
 		Belt.NumPorts = 1;
@@ -59,7 +59,7 @@ namespace
 	{
 		FContent Content = FContent::MakeBase();
 		FStructureDef Def;
-		Def.Id = 6;
+		Def.Id = 7;
 		Def.Machine = Content.GetDef(static_cast<uint32>(EBuilding::Chest)).Machine;
 		Def.Width = static_cast<uint8>(Width);
 		Def.Depth = static_cast<uint8>(Depth);
