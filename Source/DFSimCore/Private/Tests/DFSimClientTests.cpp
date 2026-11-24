@@ -2,7 +2,9 @@
 
 #include "Misc/AutomationTest.h"
 
+#include "Lockstep/InputMessage.h"
 #include "Lockstep/LockstepClient.h"
+#include "Lockstep/MessageHeader.h"
 #include "Lockstep/TickClock.h"
 #include "Testing/ToySimulation.h"
 
@@ -194,7 +196,59 @@ bool FDFSimTickClockTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimClientIssueTest, "DFSim.Core.Client.Issue", DFSIM_CLIENT_TEST_FLAGS)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimClientPeersTest, "DFSim.Core.Client.Peers", DFSIM_CLIENT_TEST_FLAGS)
+
+bool FDFSimClientIssueTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+	using namespace DFSim::Tests;
+
+	// The input of a tick is issued just before the tick that needs it runs, so a command queued between two ticks is in the message for InputDelay ticks past the
+	// next tick to run, and not a tick later (which it was when the message of each tick was issued as soon as the one before it had run)
+	for (const uint32 InputDelay : { 0u, 1u, 3u })
+	{
+		FToySimulation Sim(7);
+		FLockstepConfig Config;
+		Config.InputDelay = InputDelay;
+		Config.TickRate = 60;
+		Config.Seed = 7;
+		Config.SimVersion = FToySim::Version;
+		FLockstepClient Client(Config, Sim);
+		TArray<TArray<uint8>> Out;
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			Out.Reset();
+			TestEqual(TEXT("A tick a frame"), Client.Advance(FrameMicros, Out), 1u);
+		}
+
+		// Between ticks: nothing is due, so nothing is issued, and the command waits for the next tick
+		FCommand Command;
+		Command.Type = 1;
+		TestTrue(TEXT("A command"), Client.QueueCommand(Command));
+		Out.Reset();
+		TestEqual(TEXT("No tick is due in a short while"), Client.Advance(1000, Out), 0u);
+		TestEqual(TEXT("And nothing is sent"), Out.Num(), 0);
+
+		const uint32 Next = Client.GetTick();
+		Out.Reset();
+		TestEqual(TEXT("The next tick runs"), Client.Advance(FrameMicros, Out), 1u);
+		int32 Carrying = 0;
+		for (const TArray<uint8>& Wire : Out)
+		{
+			FByteReader Reader(Wire.GetData(), Wire.Num());
+			EMessageType Type = EMessageType::Checksum;
+			FInputMessage Message;
+			if (FMessageHeader::Read(Reader, Type) && Type == EMessageType::Input && FInputMessage::Read(Reader, Message) && Message.Commands.Num() == 1)
+			{
+				++Carrying;
+				TestEqual(*FString::Printf(TEXT("Delay %u: the command is for the tick InputDelay past the one that was due"), InputDelay), Message.Tick, Next + InputDelay);
+			}
+		}
+		TestEqual(TEXT("In exactly one message"), Carrying, 1);
+	}
+	return true;
+}
 
 bool FDFSimClientPeersTest::RunTest(const FString& Parameters)
 {
