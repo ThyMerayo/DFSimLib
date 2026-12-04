@@ -29,10 +29,10 @@ OUT_DIR = ROOT / "Intermediate" / "ReplayTool"
 SOURCES = [SOURCE] + sorted(
     path
     for module in ("DFSimCore", "DFSimFactory")
-    for path in (ROOT / "Source" / module / "Private").rglob("*.cpp")
+    for path in (ROOT / module / "Private").rglob("*.cpp")
     if "Tests" not in path.parts and not path.name.endswith("Module.cpp")
 )
-INCLUDES = [TOOL_DIR / "Stub", ROOT / "Source" / "DFSimCore" / "Public", ROOT / "Source" / "DFSimFactory" / "Public"]
+INCLUDES = [TOOL_DIR / "Stub", ROOT / "DFSimCore" / "Public", ROOT / "DFSimFactory" / "Public"]
 
 # seed, ticks, checksum interval, players
 SCENARIOS = [("1", "20000", "1000", "4"), ("90210", "50000", "2500", "8"), ("18446744073709551615", "7777", "7", "1")]

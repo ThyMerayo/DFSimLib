@@ -1,6 +1,6 @@
 # Budgets
 
-The first measurement for the plan in [Requirements and scale](requirements.md): what 1,000,000 structures cost in time and memory on a slow core, from a throwaway synthetic benchmark. It is a first estimate to set targets with, not a proof: see "What this does not tell" before relying on a number.
+The first measurement for the plan in [Requirements and scale](https://github.com/ThyMerayo/DFSim/blob/main/docs/requirements.md): what 1,000,000 structures cost in time and memory on a slow core, from a throwaway synthetic benchmark. It is a first estimate to set targets with, not a proof: see "What this does not tell" before relying on a number.
 
 ## How it was measured
 

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Fails when the deterministic simulation module uses something that can diverge between platforms.
 
-Scans Source/DFSimCore and Source/DFSimFactory (tests excluded) and reports every banned token, ignoring
-comments and string literals. Run from the plugin root before committing; exit code 1 lists the offences.
+Scans DFSimCore and DFSimFactory (tests excluded) and reports every banned token, ignoring
+comments and string literals. Run before committing; exit code 1 lists the offences.
 """
 
 import re
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parent.parent / "Source"
+SOURCE = Path(__file__).resolve().parent.parent
 MODULES = ["DFSimCore", "DFSimFactory"]
 
 BANNED = [
@@ -42,7 +42,7 @@ def main() -> int:
             for number, line in enumerate(lines, 1):
                 for pattern, reason in BANNED:
                     if re.search(pattern, line):
-                        offences.append(f"{path.relative_to(SOURCE.parent)}:{number}: {reason}: {line.strip()}")
+                        offences.append(f"{path.relative_to(SOURCE)}:{number}: {reason}: {line.strip()}")
     for offence in offences:
         print(offence)
     return 1 if offences else 0
