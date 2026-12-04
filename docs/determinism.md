@@ -40,4 +40,6 @@ A replay (`Replay/Replay.h`) is the seed, the pack ids of the mods the game was 
 - output equal to `Tools/ReplayTool/golden.txt`;
 - that each build verifies a replay saved by the first one.
 
+Outside Unreal the simulation sees `Tools/ReplayTool/Stub` in place of Core: a `CoreMinimal.h` with the fixed-width types, `check`, `MoveTemp`, a small `TArray` and views of it, and an `Algo/Sort.h`. It stands in for no more than the simulation uses, so a change that takes something new from Core has to add it there, or the script stops building: run it with any change to either module. `DFSim.Factory.Golden` records the first factory game of `golden.txt` inside the engine and requires the same checksums, which ties the stand-in to Core.
+
 Run it on every platform you ship on. `--update-golden` rewrites the golden file, only for an intentional change to the simulation rules.
