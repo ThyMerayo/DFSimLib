@@ -282,6 +282,24 @@ bool FDFSimFactoryRulesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactoryGoldenTest, "DFSim.Factory.Golden", DFSIM_FACTORY_TEST_FLAGS)
+
+bool FDFSimFactoryGoldenTest::RunTest(const FString& Parameters)
+{
+	using namespace DFSim;
+
+	// The first factory game of Tools/ReplayTool/golden.txt, which is recorded outside the engine with a stand-in for Core: the same numbers here are what shows
+	// that the stand-in behaves as Core does. They change with the rules, together with golden.txt
+	const FReplay Replay = RecordFactoryReplay(1, 20000, 1000, 4);
+	TestEqual(TEXT("Commands"), Replay.Commands.Num(), 29947);
+	if (TestEqual(TEXT("Checksums"), Replay.Checksums.Num(), 20))
+	{
+		TestEqual(TEXT("First checksum"), Replay.Checksums[0], static_cast<uint64>(0x66fd5276c23b14c2ull));
+		TestEqual(TEXT("Last checksum"), Replay.Checksums[19], static_cast<uint64>(0xd876d7776622625bull));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDFSimFactorySaveTest, "DFSim.Factory.Save", DFSIM_FACTORY_TEST_FLAGS)
 
 bool FDFSimFactorySaveTest::RunTest(const FString& Parameters)
